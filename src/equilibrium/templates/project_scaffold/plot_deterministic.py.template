@@ -1,0 +1,123 @@
+"""Plot saved deterministic and linear-sequence results.
+
+Usage
+-----
+python plot_deterministic.py                     # DEFAULT_PLOTS
+python plot_deterministic.py --plot-number 2 --plot-number 4
+python plot_deterministic.py --all
+
+Results must exist first (``python main.py --run-type deterministic`` or
+``linear_sequence``). Figures go to ``<plot_dir>/<solver>/<name>/``.
+"""
+
+import argparse
+
+from equilibrium.plot import plot_deterministic_results
+
+import constants as K
+from plot_utils import PlotItem
+
+# Numbered so individual figures can be regenerated and referenced stably.
+PLOT_SPECS = {
+    # >>> example
+    1: PlotItem([("baseline", "tfp_shock")]),
+    2: PlotItem(
+        [("baseline", "tfp_shock"), ("baseline_labor", "tfp_shock")],
+        name="tfp_shock_labor_comparison",
+    ),
+    3: PlotItem([("baseline", "tfp_path")], solver="linear_sequence"),
+    4: PlotItem([("baseline", "delta_regime")], T_max=60),
+    5: PlotItem(
+        [("baseline", "tfp_shock"), ("baseline_labor", "tfp_shock")],
+        name="labor_minus_baseline",
+        deviation_from=("baseline", "tfp_shock"),  # must be one of the results
+        plot_kwargs={"plot_deviation_baseline": False},
+    ),
+    6: PlotItem(
+        [("baseline", "tfp_shock")],
+        name="tfp_shock_vs_data",
+        plot_data=True,
+        data_start="2000-01-01",
+    ),
+    # <<< example
+}
+
+DEFAULT_PLOTS = [
+    # >>> example
+    1,
+    2,
+    3,
+    4,
+    5,
+    # <<< example
+]
+
+MAX_PER_PAGE = 12
+N_PER_ROW = 4
+
+
+def make_plot(plot_no: int, item: PlotItem):
+    include_list = list(item.include_list or K.plot_vars)
+    T_max = item.T_max or K.Nt_plot
+
+    overlay_data = None
+    if item.plot_data:
+        from data_manager import load_overlay_data
+
+        try:
+            overlay_data = load_overlay_data(
+                include_list, start=item.data_start, n_periods=T_max
+            )
+        except FileNotFoundError as exc:
+            print(f"Skipping plot {plot_no}: {exc}")
+            return None
+
+    return plot_deterministic_results(
+        result_labels=item.result_labels,
+        result_kind=item.result_kind,
+        include_list=include_list,
+        plot_dir=item.plot_dir,
+        subdir_name=item.name,
+        prefix=item.solver,
+        T_max=T_max,
+        max_per_page=MAX_PER_PAGE,
+        n_per_row=min(N_PER_ROW, len(include_list)),
+        var_titles=K.var_titles,
+        series_transforms=K.series_transforms,
+        overlay_data=overlay_data,
+        overlay_name="Data",
+        deviation_from=item.deviation_from,
+        **item.style_kwargs(),
+        **item.plot_kwargs,
+    )
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--plot-number",
+        type=int,
+        action="append",
+        dest="plot_numbers",
+        choices=sorted(PLOT_SPECS),
+        help="Plot one numbered specification; repeat for several.",
+    )
+    parser.add_argument("--all", action="store_true", help="Make every plot.")
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    if args.all:
+        plot_numbers = sorted(PLOT_SPECS)
+    else:
+        plot_numbers = args.plot_numbers or DEFAULT_PLOTS
+
+    for plot_no in plot_numbers:
+        paths = make_plot(plot_no, PLOT_SPECS[plot_no])
+        if paths:
+            print(f"Plot {plot_no}: {paths[0].parent}")
+
+
+if __name__ == "__main__":
+    main()

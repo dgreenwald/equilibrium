@@ -1,281 +1,200 @@
-"""Project scaffolding utilities."""
+"""Project scaffolding utilities.
 
+Every ``*.template`` file under ``templates/project_scaffold`` is copied into
+the new project with the ``.template`` suffix removed. ``gitignore.template``
+and ``env.template`` become the dotfiles ``.gitignore`` and ``.env``.
+
+Templates may contain:
+
+- ``{{PROJECT_NAME}}`` (directory name), ``{{PROJECT_SLUG}}`` (lowercase
+  identifier) and ``{{PROJECT_ENV}}`` (uppercase identifier, used as an
+  environment variable prefix).
+- Example blocks delimited by lines containing ``# >>> example`` and
+  ``# <<< example``. They are kept (minus the marker lines) by default and
+  dropped when scaffolding with ``blank=True``.
+- Lines of the form ``# blank: <code>``. They are dropped by default and
+  replaced by ``<code>`` (same indentation) when ``blank=True``.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
 import sys
 from pathlib import Path
 
+TEMPLATE_SUFFIX = ".template"
+DOTFILES = {"gitignore": ".gitignore", "env": ".env"}
+
+_EXAMPLE_START = "# >>> example"
+_EXAMPLE_END = "# <<< example"
+_BLANK_RE = re.compile(r"^(\s*)# blank:(?: (.*))?$")
+
 
 def get_template_dir() -> Path:
-    """Get the path to the template directory."""
-    # Templates are in equilibrium/templates/project_scaffold
-    current_file = Path(__file__)
-    equilibrium_root = current_file.parent.parent
-    template_dir = equilibrium_root / "templates" / "project_scaffold"
-
+    """Return the directory holding the project scaffold templates."""
+    template_dir = Path(__file__).parent.parent / "templates" / "project_scaffold"
     if not template_dir.exists():
         raise RuntimeError(f"Template directory not found: {template_dir}")
-
     return template_dir
 
 
-def create_from_template(template_path: Path, output_path: Path):
-    """Copy a template file to output path, removing .template extension.
-
-    Parameters
-    ----------
-    template_path : Path
-        Path to template file
-    output_path : Path
-        Destination path for the file
-    """
-    with open(template_path, "r") as f:
-        content = f.read()
-
-    with open(output_path, "w") as f:
-        f.write(content)
+def _identifier(name: str) -> str:
+    """Convert a project name into a lowercase Python-style identifier."""
+    ident = re.sub(r"\W+", "_", name).strip("_").lower()
+    if not ident or ident[0].isdigit():
+        ident = f"project_{ident}"
+    return ident
 
 
-def scaffold_project(project_name: str):
-    """Create a new equilibrium project with recommended structure.
+def output_relpath(template_relpath: Path) -> Path:
+    """Map a template path (relative to the template dir) to its output path."""
+    name = template_relpath.name[: -len(TEMPLATE_SUFFIX)]
+    name = DOTFILES.get(name, name)
+    return template_relpath.with_name(name)
+
+
+def render_template(text: str, replacements: dict[str, str], blank: bool) -> str:
+    """Apply placeholder substitution and example/blank processing to a template."""
+    out_lines = []
+    in_example = False
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped == _EXAMPLE_START:
+            if in_example:
+                raise ValueError("Nested '# >>> example' markers are not supported")
+            in_example = True
+            continue
+        if stripped == _EXAMPLE_END:
+            if not in_example:
+                raise ValueError("'# <<< example' without matching start marker")
+            in_example = False
+            continue
+        if in_example and blank:
+            continue
+
+        match = _BLANK_RE.match(line.rstrip("\n"))
+        if match:
+            if blank:
+                indent, code = match.groups()
+                out_lines.append(f"{indent}{code}\n" if code else "\n")
+            continue
+
+        out_lines.append(line)
+
+    if in_example:
+        raise ValueError("Unterminated '# >>> example' block")
+
+    # Removing example blocks can leave runs of blank lines; cap them at two.
+    rendered = re.sub(r"\n(?:[ \t]*\n){3,}", "\n\n\n", "".join(out_lines))
+    if rendered.strip():
+        rendered = rendered.rstrip() + "\n"
+    for key, value in replacements.items():
+        rendered = rendered.replace("{{" + key + "}}", value)
+    return rendered
+
+
+def scaffold_project(
+    project_name: str,
+    *,
+    blank: bool = False,
+    force: bool = False,
+    parent_dir: Path | str | None = None,
+) -> Path:
+    """Create a new equilibrium project from the scaffold templates.
 
     Parameters
     ----------
     project_name : str
-        Name of the project directory to create
-    """
-    # Get absolute path for the project
-    project_path = Path.cwd() / project_name
+        Name of the project directory to create (``"."`` scaffolds into the
+        current directory, which implies ``force``).
+    blank : bool, default False
+        Omit the example RBC model, leaving the structure with empty bodies.
+    force : bool, default False
+        Allow scaffolding into an existing directory. Existing files are never
+        overwritten; they are reported as skipped.
+    parent_dir : path-like, optional
+        Directory in which to create the project (default: current directory).
 
-    # Check if directory already exists
-    if project_path.exists():
-        print(f"Error: Directory '{project_name}' already exists")
+    Returns
+    -------
+    Path
+        The project directory.
+    """
+    parent = Path(parent_dir) if parent_dir is not None else Path.cwd()
+    project_path = (parent / project_name).resolve()
+    if project_name in (".", ""):
+        force = True
+
+    existed = project_path.exists()
+    if existed and not force:
+        print(
+            f"Error: Directory '{project_name}' already exists "
+            "(use --force to add missing scaffold files to it)"
+        )
         sys.exit(1)
 
-    print(f"Creating equilibrium project: {project_name}")
-    print(f"Location: {project_path}")
-    print()
+    display_name = project_path.name
+    ident = _identifier(display_name)
+    replacements = {
+        "PROJECT_NAME": display_name,
+        "PROJECT_SLUG": ident,
+        "PROJECT_ENV": ident.upper(),
+    }
 
-    # Get template directory
     template_dir = get_template_dir()
+    templates = sorted(
+        p for p in template_dir.rglob(f"*{TEMPLATE_SUFFIX}") if p.is_file()
+    )
 
-    # Create project directory structure
+    variant = "blank" if blank else "RBC example"
+    print(f"Creating equilibrium project ({variant}): {display_name}")
+    print(f"Location: {project_path}\n")
+
+    created: list[Path] = []
+    skipped: list[Path] = []
     try:
-        # Create main project directory
-        project_path.mkdir(parents=True)
-        print(f"✓ Created {project_name}/")
-
-        # Create files from templates (flat structure)
-        files_to_create = [
-            ("main.py.template", project_path / "main.py"),
-            ("model.py.template", project_path / "model.py"),
-            ("parameters.py.template", project_path / "parameters.py"),
-            ("constants.py.template", project_path / "constants.py"),
-            (".env.template", project_path / ".env"),
-        ]
-
-        for template_name, output_path in files_to_create:
-            template_path = template_dir / template_name
-            if not template_path.exists():
-                print(f"Warning: Template not found: {template_path}")
+        project_path.mkdir(parents=True, exist_ok=True)
+        for template_path in templates:
+            rel_out = output_relpath(template_path.relative_to(template_dir))
+            out_path = project_path / rel_out
+            if out_path.exists():
+                skipped.append(rel_out)
                 continue
-
-            create_from_template(template_path, output_path)
-            print(f"✓ Created {output_path.relative_to(project_path.parent)}")
-
-        # Create a simple README
-        readme_path = project_path / "README.md"
-        readme_content = f"""# {project_name}
-
-A minimal working example using the equilibrium toolbox.
-
-**Current model**: Simple RBC with TFP shocks and depreciation regime change (replace with your model!)
-
-## Quick Start
-
-```bash
-# Run the example
-python main.py
-
-# Output:
-# - Steady state solution (with calibrated discount factor)
-# - TFP shock IRFs
-# - Low depreciation regime change transition path
-# - All plots saved to plots/ directory
-```
-
-Customize what runs by editing `run_list` in `main.py`:
-```python
-run_list = [
-    "steady",              # Solve steady state
-    "irfs",                # Compute IRFs
-    "plot_irfs",           # Plot IRFs
-    "deterministic",       # Run deterministic transition experiment
-    "plot_deterministic",  # Plot deterministic results
-]
-```
-
-## Project Structure
-
-```
-{project_name}/
-├── main.py              # Main execution script
-├── model.py             # Model specification (equations, structure)
-├── parameters.py        # Parameter values and steady state guesses
-├── constants.py         # Plotting configuration
-├── .env                 # Environment variables (optional)
-├── .gitignore           # Git ignore patterns
-└── README.md            # This file
-```
-
-## Customization Guide
-
-1. **Replace the example model** in `model.py`:
-   - Keep the structure, replace equations with yours
-   - Follow commented examples for different rule categories
-   - See CLAUDE.md in equilibrium repository for rule categories
-
-2. **Update parameters** in `parameters.py`:
-   - Replace example calibration values
-   - Adjust steady state guesses
-
-3. **Configure plotting** in `constants.py`:
-   - Add your variables to `plot_vars`
-   - Customize `var_titles` for readable axis labels
-   - Use `series_transforms` for unit conversions
-
-4. **Control execution** in `main.py`:
-   - Modify `run_list` to skip/include steps
-   - Uncomment deterministic section for regime-switching
-
-## Example: Parameter Calibration
-
-The template includes an active calibration example that calibrates the discount factor
-to match a steady-state capital target of 2.5.
-
-In `model.py`:
-```python
-mod.rules["calibration"] += [
-    ("bet", "K - 2.5"),  # Calibrate bet so K = 2.5 in steady state
-]
-```
-
-In `main.py`:
-```python
-mod.solve_steady(calibrate=True)  # Calibration is enabled
-```
-
-To disable calibration, set `calibrate=False` or comment out the calibration rules.
-
-## Example: Deterministic Experiments
-
-The template includes a working low depreciation experiment. Results are automatically saved
-and can be loaded for plotting using labels:
-
-```python
-# Configure and solve experiment (regime change)
-det_spec = DetSpec(label="low_depreciation")
-det_spec.add_regime(0, preset_par_regime={{"delta": 0.05}})
-res = deterministic.solve_sequence(det_spec, mod, Nt)
-
-# Plot using labels (loads from cache)
-plot_deterministic_results(
-    result_labels=[("baseline", "low_depreciation")],  # (model_label, experiment_label)
-    ...
-)
-
-# Or try a shock experiment
-# det_spec = DetSpec(label="tfp_shock")
-# det_spec.add_shock(0, "log_Z_til", 0, 0.01)
-```
-
-## Growing Your Project
-
-As your project evolves, consider:
-
-- **Multiple variants**: Extract configuration logic to `specifications.py` (see CLAUDE.md)
-- **Custom analysis**: Create separate `plot_irfs.py`, `analyze_*.py` scripts
-- **Reusable components**: Create `blocks.py` for custom model blocks
-- **Large codebase**: Organize into subdirectories as needed
-
-See `CLAUDE.md` in the equilibrium repository for detailed patterns.
-
-## Environment Configuration
-
-The `.env` file contains optional environment variables. All settings are commented out by default:
-
-- **EQUILIBRIUM_PATHS__DATA_DIR**: Override default data directory
-- **EQUILIBRIUM_LOGGING__ENABLED**: Enable logging (set to `true`)
-- **EQUILIBRIUM_LOGGING__LEVEL**: Set log level (DEBUG, INFO, etc.)
-- **JAX_LOG_COMPILES**: Enable JAX compilation logging
-
-## Next Steps
-
-- See [equilibrium documentation](https://github.com/dgreenwald/equilibrium)
-- Explore the RBC example to understand the workflow
-- Modify equations in `model.py` to build your own model
-"""
-
-        with open(readme_path, "w") as f:
-            f.write(readme_content)
-        print(f"✓ Created {readme_path.relative_to(project_path.parent)}")
-
-        # Create a .gitignore
-        gitignore_path = project_path / ".gitignore"
-        gitignore_content = """# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-*.egg-info/
-dist/
-build/
-
-# Jupyter
-.ipynb_checkpoints/
-*.ipynb
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# Equilibrium outputs
-*.pdf
-*.png
-*.npz
-plots/
-cache/
-
-# OS
-.DS_Store
-Thumbs.db
-"""
-
-        with open(gitignore_path, "w") as f:
-            f.write(gitignore_content)
-        print(f"✓ Created {gitignore_path.relative_to(project_path.parent)}")
-
-        print()
-        print("=" * 60)
-        print("✓ Project created successfully!")
-        print("=" * 60)
-        print()
-        print("Next steps:")
-        print(f"  1. cd {project_name}")
-        print("  2. python main.py          # Run the RBC example")
-        print("  3. Edit model.py           # Replace with your model")
-        print("  4. Edit parameters.py      # Update parameter values")
-        print()
-        print("For more information, see README.md or visit:")
-        print("  https://github.com/dgreenwald/equilibrium")
-        print()
-
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            text = template_path.read_text(encoding="utf-8")
+            out_path.write_text(
+                render_template(text, replacements, blank), encoding="utf-8"
+            )
+            created.append(rel_out)
     except Exception as e:
         print(f"Error creating project: {e}")
-        # Clean up partially created directory
-        if project_path.exists():
-            import shutil
-
+        if not existed and project_path.exists():
             shutil.rmtree(project_path)
+        else:
+            for rel in created:
+                (project_path / rel).unlink(missing_ok=True)
         sys.exit(1)
+
+    for rel in created:
+        print(f"  created  {rel}")
+    for rel in skipped:
+        print(f"  skipped  {rel} (already exists)")
+
+    print()
+    print("=" * 60)
+    print("Project created.")
+    print("=" * 60)
+    print("\nNext steps:")
+    if project_path != Path.cwd().resolve():
+        print(f"  cd {project_name}")
+    if blank:
+        print("  edit model.py / parameters.py      # write your model")
+        print("  make steady                         # solve the steady state")
+    else:
+        print("  make steady                         # solve the RBC steady state")
+        print("  make irfs plots-irfs                # IRFs and their plots")
+        print("  make deterministic plots            # transition paths + plots")
+    print("  See README.md and AGENTS.md for the project layout and workflow.\n")
+
+    return project_path

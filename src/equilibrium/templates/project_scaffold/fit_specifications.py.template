@@ -1,0 +1,46 @@
+"""Fit specifications: parameters to estimate and the targets they match.
+
+Each entry of ``FIT_SPECS`` is plain data consumed by ``fit_manager.run_fit``:
+
+experiment : str or list of str
+    Experiment features passed to ``configure_experiment``.
+Nt_by_solver : dict
+    Simulation horizon for each solver ("deterministic", "linear_sequence").
+free_params : list of (name, initial, (lo, hi))
+    Model parameters (``ModelParam``); each change re-solves the steady state.
+shock_params : list of (shock, initial, (lo, hi), regime, period)
+    Shock sizes in the ``DetSpec`` (``ShockParam``); cheap to vary.
+point_targets : list of (variable, period, value)
+    ``PointTarget``s, evaluated on paths after ``constants.series_transforms``
+    (so ``log_*`` targets are in percent deviations from period 0).
+calibration_options : dict
+    Extra keyword arguments for ``equilibrium.calibrate``.
+
+Use as many free parameters as targets for an exactly identified fit (root
+finding); more targets than parameters switches to minimization.
+"""
+
+FIT_SPECS = {
+    # >>> example
+    "tfp_fit": {
+        # Choose the TFP innovation and its persistence so output rises 1.2% on
+        # impact and is still 0.6% above steady state after 8 quarters.
+        "experiment": "tfp_shock",
+        "Nt_by_solver": {"deterministic": 100, "linear_sequence": 40},
+        "free_params": [
+            ("PERS_log_Z_til", 0.95, (0.5, 0.995)),
+        ],
+        "shock_params": [
+            ("log_Z_til", 0.01, (0.0, 0.05), 0, 0),
+        ],
+        "point_targets": [
+            ("log_y", 1, 1.2),
+            ("log_y", 9, 0.6),
+        ],
+        "calibration_options": {
+            "tol": 1e-8,
+            "maxiter": 50,
+        },
+    },
+    # <<< example
+}

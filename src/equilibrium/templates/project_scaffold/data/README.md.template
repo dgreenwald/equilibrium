@@ -1,0 +1,15 @@
+# Data
+
+`data_manager.load_data()` reads `data.csv` from this directory. You can point it at another file with the `{{PROJECT_ENV}}_DATA_FILE` environment variable (absolute, or relative to the project root).
+
+Expected format: a CSV whose first column is a date index, with one column per series. Name the columns after the model variables they correspond to, and use the same units (e.g. log levels for `log_*` variables):
+
+```csv
+date,log_y,log_c,log_I
+2000-01-01,1.134,0.703,0.084
+2000-04-01,1.141,0.706,0.101
+```
+
+For an overlay, `PlotItem(..., plot_data=True, data_start="2000-01-01")` aligns `data_start` with model period 0. It plots the matching columns with the same `series_transforms` as the model. With the default transforms, `log_*` series become percent deviations from the first row.
+
+Raw or large source files usually belong outside the repository. Keep only processed, shareable inputs here.

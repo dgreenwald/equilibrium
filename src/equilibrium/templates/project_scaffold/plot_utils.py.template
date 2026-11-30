@@ -1,0 +1,82 @@
+"""Helpers shared by the plotting scripts."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from equilibrium.settings import get_settings
+
+import constants as K
+
+# Solver used to produce results -> result kind under which they are saved.
+RESULT_KIND = {
+    "deterministic": "sequence",  # deterministic.solve_sequence
+    "linear_sequence": "linear_sequence",  # linear.solve_sequence_linear
+}
+
+
+@dataclass(frozen=True)
+class PlotItem:
+    """One figure set of saved deterministic / linear-sequence results.
+
+    Parameters
+    ----------
+    result_labels : list of (model_label, experiment_label)
+        Saved results to overlay on the same panels.
+    solver : {"deterministic", "linear_sequence"}
+        Which solver produced the results.
+    name : str, optional
+        Output subdirectory name; defaults to one built from the labels.
+    include_list : list of str, optional
+        Variables to plot; defaults to ``constants.plot_vars``.
+    T_max : int, optional
+        Periods to show; defaults to ``constants.Nt_plot``.
+    plot_data : bool
+        Overlay empirical data from ``data_manager.load_overlay_data``.
+    data_start : str, optional
+        First date of the data overlay (aligned with model period 0).
+    deviation_from : (model_label, experiment_label), optional
+        Plot every series as a difference from this result.
+    style_overrides : dict, optional
+        Per-figure overrides merged over the defaults in ``constants``, e.g.
+        ``{"group_styles": {"baseline_tfp_shock": "--"}}``.
+    plot_kwargs : dict, optional
+        Extra keyword arguments for ``plot_deterministic_results``.
+    """
+
+    result_labels: list[tuple[str, str | None]]
+    solver: str = "deterministic"
+    name: str | None = None
+    include_list: list[str] | None = None
+    T_max: int | None = None
+    plot_data: bool = False
+    data_start: str | None = None
+    deviation_from: tuple[str, str | None] | None = None
+    style_overrides: dict = field(default_factory=dict)
+    plot_kwargs: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        if self.solver not in RESULT_KIND:
+            raise ValueError(
+                f"solver must be one of {sorted(RESULT_KIND)}, got {self.solver!r}"
+            )
+
+    @property
+    def result_kind(self) -> str:
+        return RESULT_KIND[self.solver]
+
+    @property
+    def plot_dir(self) -> Path:
+        return Path(get_settings().paths.plot_dir) / self.solver
+
+    def style_kwargs(self) -> dict:
+        """Styling dicts from ``constants`` with this item's overrides applied."""
+        base = {
+            "group_titles": K.labels,
+            "group_colors": K.colors,
+            "group_styles": K.styles,
+            "marker_styles": K.markers,
+        }
+        return {
+            key: {**val, **self.style_overrides.get(key, {})}
+            for key, val in base.items()
+        }

@@ -1,28 +1,27 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""Model specification - a simple RBC model.
+"""Model assembly for {{PROJECT_NAME}}.
 
-This example demonstrates:
-- Exogenous processes (TFP shock)
-- Intermediate equations (production, consumption)
-- State transitions (capital accumulation)
-- Optimality conditions (Euler equation)
-- Expectation equations (forward-looking)
-- Parameter calibration (discount factor)
-- Model finalization workflow
+``create_model()`` builds and finalizes a ``Model``. Variants are selected
+through ``flags`` (structural switches) and ``params`` (value overrides), both
+normally produced by ``specifications.configure_model()``.
 
-CUSTOMIZATION GUIDE:
-1. Replace the production function with your model's equations
-2. Add your exogenous processes using mod.add_exog()
-3. Define your rules by category (see CLAUDE.md for rule categories)
-4. Update parameters.py with your parameter values
-5. Run and iterate!
+The shipped example is a small RBC model with optional endogenous labor:
+
+- state:    ``log_K`` (capital)
+- control:  ``I`` (investment), plus ``n`` (hours) when ``flags['labor']``
+- shocks:   ``log_Z_til`` (TFP), ``log_tv_bet`` (discount factor)
+- calibration: ``bet`` targets the capital/output ratio ``KY_target``
 """
 
-import numpy as np
 from equilibrium import Model
 
+import blocks as bl  # noqa: F401
 from parameters import get_params, get_steady_guess
+
+DEFAULT_FLAGS = {
+    # >>> example
+    "labor": False,  # endogenous labor supply (adds blocks.labor_supply_block)
+    # <<< example
+}
 
 
 def create_model(
@@ -32,112 +31,109 @@ def create_model(
     label: str = "baseline",
     **kwargs,
 ) -> Model:
-    """Create the model.
+    """Create and finalize the model.
 
     Parameters
     ----------
     flags : dict, optional
-        Model feature flags (merged with defaults)
+        Feature flags, merged over ``DEFAULT_FLAGS``.
     params : dict, optional
-        Parameter overrides
+        Parameter overrides. These take precedence over ``get_params()``
+        because model containers keep the first value set for each key.
     steady_guess : dict, optional
-        Initial guess overrides
+        Steady-state guess overrides (same precedence rule as ``params``).
     label : str
-        Model label for plots and results
+        Model label; used for cached steady states, results and plots.
     **kwargs
-        Additional arguments passed to Model()
+        Passed through to ``Model``.
 
     Returns
     -------
     Model
-        Configured model ready for solution
+        Finalized model, ready for ``solve_steady()``.
     """
-    # Default flags for model variants
-    # Add your feature flags here (e.g., "include_labor": True)
-    default_flags = {}
-    flags = {**default_flags, **(flags or {})}
+    flags = {**DEFAULT_FLAGS, **(flags or {})}
 
-    # Create model instance
-    mod = Model(flags=flags, params=params, label=label, **kwargs)
-
-    # Load parameters and initial guesses
+    mod = Model(
+        flags=flags,
+        params=params,
+        steady_guess=steady_guess,
+        label=label,
+        **kwargs,
+    )
     mod.params.update(get_params(mod.flags))
     mod.steady_guess.update(get_steady_guess(mod.flags, mod.params))
 
     ######################################################################
-    # EXOGENOUS PROCESSES
+    # EXOGENOUS PROCESSES (AR(1); PERS_<name>, VOL_<name> in parameters.py)
     ######################################################################
 
-    # TFP shock: AR(1) process in logs
-    # Parameters PERS_log_Z_til and VOL_log_Z_til are defined in parameters.py
-    # Modify: Add your exogenous processes here
-    mod.exog_list += ["log_Z_til"]
+    # >>> example
+    mod.exog_list += ["log_Z_til", "log_tv_bet"]
+    # <<< example
+    # blank: # mod.exog_list += ["log_Z_til"]
 
     ######################################################################
-    # MODEL EQUATIONS
+    # EQUATIONS
     ######################################################################
 
-    # INTERMEDIATE: Within-period calculations
-    # These are computed in sequence each period
+    # >>> example
     mod.rules["intermediate"] += [
-        ("K_new", "I + (1.0 - delta) * K"),  # Capital law of motion
-        ("Z", "Z_bar * np.exp(log_Z_til)"),  # Total productivity (multiplicative)
-        ("fk", "alp * Z * (K ** (alp - 1.0))"),  # Marginal product of capital
-        ("y", "Z * (K ** alp)"),  # Output
-        ("c", "y - I"),  # Consumption
-        ("uc", "c ** (-gam)"),  # Marginal utility
-        ("K", "np.exp(log_K)"),  # Capital level
+        ("K", "np.exp(log_K)"),
+        ("Z", "Z_bar * np.exp(log_Z_til)"),
+        ("bet_t", "bet * np.exp(log_tv_bet)"),
+        ("y", "Z * (K ** alp) * (n ** (1.0 - alp))"),
+        ("fk", "alp * y / K"),
+        ("w", "(1.0 - alp) * y / n"),
+        ("c", "y - I"),
+        ("uc", "c ** (-gam)"),
+        ("K_new", "I + (1.0 - delta) * K"),
+        ("KY", "K / y"),
+        # Logs of key aggregates (plotted as % deviations; see constants.py)
+        ("log_y", "np.log(y)"),
+        ("log_c", "np.log(c)"),
+        ("log_I", "np.log(I)"),
+        ("log_n", "np.log(n)"),
+        ("log_w", "np.log(w)"),
     ]
 
-    # EXPECTATIONS: Forward-looking equations
-    # Use _NEXT suffix for next period variables
     mod.rules["expectations"] += [
-        # Stochastic discount factor times return to capital
-        ("E_Om_K", "bet * (uc_NEXT / uc) * (fk_NEXT + (1.0 - delta))"),
+        ("E_Om_K", "bet_t * (uc_NEXT / uc) * (fk_NEXT + 1.0 - delta)"),
     ]
 
-    # TRANSITION: State evolution
-    # Format: ("state_var", "next_period_value")
     mod.rules["transition"] += [
-        ("log_K", "np.log(K_new)"),  # Log capital transition
+        ("log_K", "np.log(K_new)"),
     ]
 
-    # OPTIMALITY: First-order conditions
-    # These determine the unknowns (control variables)
     mod.rules["optimality"] += [
-        ("I", "E_Om_K - 1.0"),  # Euler equation: E[MRS] = 1
+        ("I", "E_Om_K - 1.0"),
     ]
 
-    # CALIBRATION: Parameter calibration equations
-    # Calibrate discount factor to match steady-state capital target
     mod.rules["calibration"] += [
-        ("bet", "K - 2.5"),  # Calibrate bet so that K = 2.5 in steady state
+        ("bet", "KY - KY_target"),
     ]
 
     ######################################################################
-    # ADVANCED: Model blocks, analytical steady states
+    # BLOCKS AND FLAG-DEPENDENT FEATURES
     ######################################################################
 
-    # BLOCKS: Reusable components (see equilibrium.blocks for standard blocks)
-    # Example:
-    # from equilibrium.blocks import preference_block
-    # mod.add_block(
-    #     preference_block(agent="household", atype="standard",
-    #                      housing=False, labor=False, util_type="crra"),
-    # )
+    if mod.flags["labor"]:
+        mod.add_block(bl.labor_supply_block(calibrate_hours=True))
+    else:
+        mod.rules["intermediate"] += [("n", "1.0")]
+    # <<< example
+    # blank: mod.rules["intermediate"] += []  # (var, expression): identities
+    # blank: mod.rules["expectations"] += []  # forward-looking; use var_NEXT
+    # blank: mod.rules["transition"] += []  # (state, next-period value)
+    # blank: mod.rules["optimality"] += []  # (unknown, residual = 0)
+    # blank: mod.rules["calibration"] += []  # (param, steady-state residual = 0)
+    # blank:
+    # blank: # if mod.flags["my_flag"]:
+    # blank: #     mod.add_block(bl.my_block())
 
-    # ANALYTICAL_STEADY: Closed-form steady state solutions
-    # Example:
-    # mod.rules["analytical_steady"] += [
-    #     ("K", "((1/bet - 1 + delta) / alp) ** (1/(alp-1))"),
-    # ]
+    # Framework blocks live in equilibrium.blocks, e.g.:
+    # import equilibrium.blocks as ebl
+    # mod.add_block(ebl.investment_block(), rename={"AGENT": "firm"})
 
-    ######################################################################
-    # FINALIZE
-    ######################################################################
-
-    # CRITICAL: Must call finalize() before solving
-    # This processes rules, resolves dependencies, generates code
     mod.finalize()
-
     return mod

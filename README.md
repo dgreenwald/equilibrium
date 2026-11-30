@@ -142,19 +142,36 @@ The easiest way to start a new equilibrium project is with the scaffolding utili
 # Create a new project with a working RBC example
 equilibrium init my_project
 
-# Navigate to the project and run immediately
 cd my_project
-python main.py
+make steady          # solve and calibrate steady states
+make irfs            # linearize and compute IRFs
+make deterministic   # nonlinear transition paths
+make plots           # plot IRFs and transition paths
+
+# Same structure without the example model
+equilibrium init my_project --blank
+
+# Add any missing scaffold files to an existing directory (never overwrites)
+equilibrium init . --force
 ```
 
-This creates a minimal project structure with a working example:
-- **main.py**: Main execution script (solve steady state, compute IRFs, plot results)
-- **model.py**: Model specification with RBC example (matches Quick Start below)
-- **parameters.py**: Parameter values and steady-state guesses
-- **constants.py**: Plotting configuration (variables, titles, styling)
-- **.env**: Environment variable configuration (optional)
+The project uses a flat layout organized around run profiles:
 
-All files are well-documented with inline comments explaining how to customize for your own model. The RBC example runs immediately so you can see the full workflow in action.
+| File | Purpose |
+|---|---|
+| `main.py` | `CONFIGS[run_type]` lists of `RunItem(model_features, experiments)`; `--run-type`, `--main-model`, `--model-spec` |
+| `model.py` | `create_model(flags, params, ...)`: equations, shocks, blocks |
+| `blocks.py` | Project-specific `@model_block` components |
+| `parameters.py` | Parameter values and steady-state guesses |
+| `specifications.py` | Feature labels to flags/params (`configure_model`) and to `DetSpec`s (`configure_experiment`) |
+| `fit_specifications.py`, `fit_manager.py` | Parameter fits to targets via `calibrate` |
+| `constants.py` | Horizons, plotted variables, titles, styles, series transforms |
+| `plot_irfs.py`, `plot_deterministic.py`, `plot_utils.py` | Plot saved results (numbered `PLOT_SPECS`) |
+| `data_manager.py`, `data/` | Empirical data for plot overlays |
+| `Makefile` | One target per run type, plus `plots`, `all`, `check`, `local` |
+| `AGENTS.md`, `CLAUDE.md` | Workflow and conventions for AI agents and contributors |
+
+Run types are `steady`, `irfs`, `deterministic`, `linear_sequence`, `fit_deterministic` and `fit_linear_sequence`. The example model (RBC with optional endogenous labor) runs every one of them out of the box.
 
 ### Environment Variables
 

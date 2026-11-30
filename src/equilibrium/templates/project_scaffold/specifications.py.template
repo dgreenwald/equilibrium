@@ -1,0 +1,138 @@
+"""Model variants and experiments.
+
+Both are named with *feature lists* that ``ModSpec`` turns into a canonical
+label: ``ModSpec(["baseline", "labor"]).label == "baseline_labor"`` and
+``"labor" in ModSpec(["baseline", "labor"])`` is True.
+
+- ``configure_model(mod_spec)`` maps model features to flag/param overrides.
+- ``configure_experiment(exper)`` maps experiment features to a ``DetSpec``
+  (regimes with preset parameters and/or exogenous shocks).
+
+Keep every feature label handled here, so ``main.py`` only lists *which*
+combinations to run.
+"""
+
+from equilibrium import DetSpec, ModSpec
+
+
+def coerce_modspec(spec) -> ModSpec:
+    """Return ``spec`` as a ``ModSpec`` (accepts str, list of str, ModSpec)."""
+    return spec if isinstance(spec, ModSpec) else ModSpec(spec)
+
+
+def configure_model(base_mod_spec, flags=None, params=None):
+    """Translate model features into ``(flags, params, mod_spec)``.
+
+    Parameters
+    ----------
+    base_mod_spec : str, list of str, or ModSpec
+        Feature list, e.g. ``["baseline", "labor"]``.
+    flags, params : dict, optional
+        Starting overrides (copied, not modified in place).
+
+    Returns
+    -------
+    flags : dict
+        Flag overrides for ``create_model``.
+    params : dict
+        Parameter overrides for ``create_model``.
+    mod_spec : ModSpec
+        Normalized spec; ``mod_spec.label`` is the model label.
+    """
+    flags = dict(flags or {})
+    params = dict(params or {})
+    mod_spec = coerce_modspec(base_mod_spec)
+
+    # >>> example
+    # Structural switches -> flags
+    for name in ["labor"]:
+        if name in mod_spec:
+            flags[name] = True
+
+    # Parameter variants -> params
+    if "high_delta" in mod_spec:
+        params["delta"] = 0.03
+    if "high_gam" in mod_spec:
+        params["gam"] = 5.0
+    # <<< example
+
+    return flags, params, mod_spec
+
+
+# Default shock sizes for experiments (innovation units, i.e. log points).
+SHOCK_SIZES = {
+    # >>> example
+    "log_Z_til": 0.01,
+    "log_tv_bet": -0.0025,
+    # <<< example
+}
+
+
+def configure_experiment(
+    base_exper,
+    mod_spec=None,
+    mod=None,
+    shock_sizes: dict | None = None,
+    **kwargs,
+):
+    """Build the ``DetSpec`` for an experiment.
+
+    Parameters
+    ----------
+    base_exper : str, list of str, or ModSpec
+        Experiment features, e.g. ``"tfp_shock"`` or ``["tfp_path", "small"]``.
+    mod_spec : ModSpec, optional
+        The model being run, for experiments that depend on the variant.
+    mod : Model, optional
+        The solved model, for experiments that need steady-state values.
+    shock_sizes : dict, optional
+        Overrides for ``SHOCK_SIZES``.
+    **kwargs
+        Passed to ``DetSpec``.
+
+    Returns
+    -------
+    det_spec : DetSpec
+    exper : ModSpec
+        Normalized experiment spec; ``exper.label`` labels saved results.
+    """
+    exper = coerce_modspec(base_exper)
+    det_spec = DetSpec(label=exper.label, **kwargs)
+    sizes = {**SHOCK_SIZES, **(shock_sizes or {})}  # noqa: F841
+
+    # >>> example
+    scale = 0.1 if "small" in exper else 1.0
+
+    if "tfp_shock" in exper:
+        # One-time TFP innovation in period 0.
+        det_spec.add_shock(0, "log_Z_til", 0, scale * sizes["log_Z_til"])
+
+    elif "bet_shock" in exper:
+        # One-time discount-factor innovation in period 0.
+        det_spec.add_shock(0, "log_tv_bet", 0, scale * sizes["log_tv_bet"])
+
+    elif "tfp_path" in exper:
+        # A sequence of innovations, one regime per period. Each regime is
+        # unanticipated at the time of the previous one (the pattern used to
+        # feed in an observed shock series).
+        path = [0.004, 0.003, 0.002, 0.001]
+        for t, val in enumerate(path):
+            det_spec.add_regime(t, time_regime=t)
+            det_spec.add_shock(t, "log_Z_til", 0, scale * val)
+
+    elif "delta_regime" in exper:
+        # Parameter change announced at t=0, taking effect at t=20.
+        det_spec.add_regime(0)
+        det_spec.add_regime(1, preset_par_regime={"delta": 0.035}, time_regime=20)
+
+    else:
+        raise ValueError(
+            f"Unknown experiment {exper.label!r}. Add a branch for it in "
+            "specifications.configure_experiment()."
+        )
+    # <<< example
+    # blank: # if "my_shock" in exper:
+    # blank: #     det_spec.add_shock(0, "log_Z_til", 0, sizes["log_Z_til"])
+
+    det_spec.validate()
+    return det_spec, exper

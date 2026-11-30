@@ -1,0 +1,44 @@
+"""Plot saved linear impulse responses.
+
+Run ``python main.py --run-type irfs`` first; each group below is drawn on
+shared panels (one figure set per shock).
+"""
+
+from equilibrium.plot import plot_model_irfs
+
+import constants as K
+
+# Each entry is a list of model labels plotted together.
+MODEL_GROUPS = [
+    ["baseline"],
+    # >>> example
+    ["baseline", "baseline_labor"],
+    ["baseline", "baseline_high_gam"],
+    # <<< example
+]
+
+# Size of each shock in the plots (multiples of its standard deviation).
+SHOCK_SIZE = {
+    # >>> example
+    "log_Z_til": 1.0,
+    "log_tv_bet": -1.0,
+    # <<< example
+}
+
+
+def main() -> None:
+    for model_labels in MODEL_GROUPS:
+        plot_model_irfs(
+            model_labels=model_labels,
+            include_list=K.plot_vars,
+            plot_spec=K.plot_spec,
+            shock_size=SHOCK_SIZE or 1.0,
+            n_periods=K.Nt_plot,
+            max_per_page=12,
+            n_per_row=4,
+            show_title=False,
+        )
+
+
+if __name__ == "__main__":
+    main()

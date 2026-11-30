@@ -1,84 +1,114 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""Project constants and plotting configuration.
+"""Project-wide constants: horizons, paths, and plot configuration."""
 
-CUSTOMIZATION:
-- Update plot_vars with your model's variable names
-- Add var_titles for cleaner axis labels
-- Use series_transforms for unit conversions (log → level, → percent, etc.)
-- Modify plot_spec to customize styling across all plots
-"""
+import os
+from pathlib import Path
 
+from equilibrium import SeriesTransform
 from equilibrium.plot import PlotSpec
 
-# Simulation horizon for IRFs
-Nt_irf = 20  # Number of periods to plot
+######################################################################
+# PATHS AND HORIZONS
+######################################################################
 
-# Variables to include in plots
-# Replace with your model's variables
+PROJECT_ROOT = Path(__file__).resolve().parent
+
+# Empirical data used for plot overlays (see data/README.md).
+DATA_FILE = Path(os.environ.get("{{PROJECT_ENV}}_DATA_FILE", "data/data.csv"))
+if not DATA_FILE.is_absolute():
+    DATA_FILE = PROJECT_ROOT / DATA_FILE
+
+Nt_irf = 20  # IRF horizon
+Nt_linear_sequence = 60  # linear-sequence horizon (must exceed regime times)
+Nt_deterministic = 100  # nonlinear deterministic horizon (needs to reach steady)
+Nt_plot = 20  # default number of periods shown in plots
+
+######################################################################
+# VARIABLES TO PLOT
+######################################################################
+
 plot_vars = [
-    "y",  # Output
-    "c",  # Consumption
-    "I",  # Investment
-    "K",  # Capital
-    "Z",  # TFP
-    "log_Z_til",  # Log TFP shock
-    "fk",  # Return to capital
+    # >>> example
+    "log_y",
+    "log_c",
+    "log_I",
+    "log_K",
+    "log_n",
+    "log_w",
+    "log_Z_til",
+    "log_tv_bet",
+    # <<< example
 ]
 
-# Variable display names for plots
-# If not specified, variable names are used directly
 var_titles = {
-    "y": "Output",
-    "c": "Consumption",
-    "I": "Investment",
-    "K": "Capital Stock",
-    "Z": "Productivity",
-    "log_Z_til": "Log TFP",
-    "fk": "Marginal Product of Capital",
+    # >>> example
+    "log_y": "Output",
+    "log_c": "Consumption",
+    "log_I": "Investment",
+    "log_K": "Capital",
+    "log_n": "Hours",
+    "log_w": "Wage",
+    "log_Z_til": "TFP",
+    "log_tv_bet": "Discount Factor Shock",
+    "KY": "Capital / Output",
+    # <<< example
 }
 
-# Series transformations for cleaner plots
-# Uncomment and customize as needed:
-# from equilibrium import SeriesTransform
-# series_transforms = {
-#     # Convert log differences to percentage changes
-#     "log_GDP": SeriesTransform(diff=True, log_to_level=True, to_percent=True),
-#
-#     # Convert to percentage changes
-#     "price_level": SeriesTransform(diff=True, to_percent=True),
-# }
-series_transforms = {}
+######################################################################
+# SERIES TRANSFORMS (applied to model paths before plotting/fitting)
+######################################################################
 
-# ADVANCED: Styling for multi-model and multi-experiment comparisons
-# Format: label -> (display_name, color, line_style, marker)
-mod_labels_colors_styles_markers = {
+# Explicit entries win over the rules in the loop below.
+series_transforms = {
+    # >>> example
+    "KY": SeriesTransform(diff=True),
+    # <<< example
+}
+
+for _var in set(plot_vars) | set(var_titles):
+    if _var in series_transforms:
+        continue
+    if _var.startswith("log_"):
+        # log variable -> percent deviation from the initial period
+        series_transforms[_var] = SeriesTransform(diff=True, to_percent=True)
+
+######################################################################
+# MODEL / EXPERIMENT STYLES
+######################################################################
+
+# key -> (display name, color, line style, marker). Keys are model labels,
+# or "<model label>_<experiment label>" when comparing experiments.
+STYLE_TABLE = {
+    # >>> example
     "baseline": ("Baseline", "firebrick", "-", "o"),
-    "baseline_low_depreciation": ("Low Depreciation", "cornflowerblue", "-", "o"),
-    # Add more models/experiments here when comparing variants:
-    # "baseline_tfp_shock": ("TFP Shock", "orange", "--", "^"),
-    # "high_persistence": ("High ρ", "seagreen", "-.", "s"),
+    "baseline_labor": ("Endogenous Labor", "cornflowerblue", "-", "s"),
+    "baseline_high_delta": ("High Depreciation", "seagreen", "--", "^"),
+    "baseline_high_gam": ("High Risk Aversion", "gray", "-.", "x"),
+    # <<< example
 }
 
-# Extract separate dictionaries for compatibility
-labels = {}
-colors = {}
-styles = {}
-markers = {}
+# Experiments inherit their model's style unless listed explicitly above.
+for _model in list(STYLE_TABLE):
+    for _exper in [
+        # >>> example
+        "tfp_shock",
+        "bet_shock",
+        "tfp_path",
+        "delta_regime",
+        # <<< example
+    ]:
+        STYLE_TABLE.setdefault(f"{_model}_{_exper}", STYLE_TABLE[_model])
 
-for key, (label, color, style, marker) in mod_labels_colors_styles_markers.items():
-    labels[key] = label
-    colors[key] = color
-    styles[key] = style
-    markers[key] = marker
+labels = {key: val[0] for key, val in STYLE_TABLE.items()}
+colors = {key: val[1] for key, val in STYLE_TABLE.items()}
+styles = {key: val[2] for key, val in STYLE_TABLE.items()}
+markers = {key: val[3] for key, val in STYLE_TABLE.items()}
 
-# Consolidated plot specification
-# This bundles all styling options for reuse across plotting functions
 plot_spec = PlotSpec(
     var_titles=var_titles,
+    group_titles=labels,
     group_colors=colors,
     group_styles=styles,
     marker_styles=markers,
-    group_titles=labels,
     series_transforms=series_transforms,
+    zero_line=True,
 )

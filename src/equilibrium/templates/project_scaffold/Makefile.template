@@ -1,0 +1,48 @@
+# Makefile for {{PROJECT_NAME}}
+#
+#   make steady                       solve steady states for CONFIGS["steady"]
+#   make irfs MAIN_MODEL="baseline labor"
+#   make all                          full pipeline: solve everything, then plot
+#   make local RUN_TYPE=irfs          run with outputs in ./local_data (no shared dir)
+
+PYTHON ?= python
+RUN_TYPE ?= steady
+MAIN_MODEL ?=
+MAIN_MODEL_ARG = $(if $(strip $(MAIN_MODEL)),--main-model $(MAIN_MODEL),)
+LOCAL_DATA_DIR := $(CURDIR)/local_data
+
+RUN_TYPES := steady irfs deterministic linear_sequence fit_deterministic fit_linear_sequence
+
+.PHONY: run all solve plots plots-irfs plots-deterministic check local local-data $(RUN_TYPES)
+
+run:
+	$(PYTHON) main.py --run-type $(RUN_TYPE) $(MAIN_MODEL_ARG)
+
+$(RUN_TYPES):
+	$(PYTHON) main.py --run-type $@ $(MAIN_MODEL_ARG)
+
+solve:
+	$(MAKE) steady
+	$(MAKE) irfs
+	$(MAKE) deterministic
+	$(MAKE) linear_sequence
+
+plots-irfs:
+	$(PYTHON) plot_irfs.py
+
+plots-deterministic:
+	$(PYTHON) plot_deterministic.py
+
+plots: plots-irfs plots-deterministic
+
+all: solve plots
+
+# Fast syntax/import check of every script.
+check:
+	$(PYTHON) -m py_compile *.py
+
+local-data:
+	mkdir -p $(LOCAL_DATA_DIR)
+
+local: local-data
+	EQUILIBRIUM_PATHS__DATA_DIR=$(LOCAL_DATA_DIR) $(PYTHON) main.py --run-type $(RUN_TYPE) $(MAIN_MODEL_ARG)

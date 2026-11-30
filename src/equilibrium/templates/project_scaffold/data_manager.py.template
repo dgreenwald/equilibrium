@@ -1,0 +1,42 @@
+"""Load empirical data, e.g. for overlays on model plots.
+
+The expected file format is described in ``data/README.md``. The path comes
+from ``constants.DATA_FILE`` (override with the ``{{PROJECT_ENV}}_DATA_FILE``
+environment variable).
+"""
+
+import numpy as np
+
+import constants as K
+
+
+def load_data():
+    """Return the project data as a ``pandas.DataFrame`` indexed by date."""
+    import pandas as pd  # optional dependency: pip install equilibrium[dataframe]
+
+    if not K.DATA_FILE.exists():
+        raise FileNotFoundError(
+            f"Data file not found: {K.DATA_FILE}. See data/README.md for the "
+            "expected format, or set {{PROJECT_ENV}}_DATA_FILE."
+        )
+    return pd.read_csv(K.DATA_FILE, index_col=0, parse_dates=True).sort_index()
+
+
+def load_overlay_data(
+    include_list, start: str | None = None, n_periods: int | None = None
+) -> dict[str, np.ndarray]:
+    """Return ``{variable: array}`` for the data columns matching model variables.
+
+    Row ``start`` is aligned with model period 0. Data must be in the same
+    units as the model variable (e.g. log levels for ``log_*``) because the
+    plotting script applies the same ``series_transforms`` to both.
+    """
+    df = load_data()
+    if start is not None:
+        df = df.loc[start:]
+    if n_periods is not None:
+        df = df.iloc[:n_periods]
+
+    return {
+        var: df[var].to_numpy(dtype=float) for var in include_list if var in df.columns
+    }

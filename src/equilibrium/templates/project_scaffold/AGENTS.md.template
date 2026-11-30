@@ -1,442 +1,189 @@
-# AGENTS.md — Equilibrium Project
+# AGENTS.md — {{PROJECT_NAME}}
 
-This file describes the architecture, conventions, and workflows for a project built on the [`equilibrium`](https://github.com/dgreenwald/equilibrium) package. Any AI agent or contributor working in this repository should read it before making changes.
+Guidance for AI agents and contributors working in this repository. Read it before making changes. (`CLAUDE.md` simply includes this file.)
 
 ## Overview
 
-This is a dynamic general-equilibrium model built with the `equilibrium` package — a JAX-based solver for defining and solving economic models via rule-based model specification, automatic code generation, and JIT-compiled solvers.
-
-Models are assembled from reusable `ModelBlock` components, configured through feature flags and parameter dictionaries, and solved via steady-state calibration, linearization, and deterministic/stochastic simulation.
+This is a dynamic general-equilibrium model built with [`equilibrium`](https://github.com/dgreenwald/equilibrium), a JAX-based package that turns rule-based model specifications into generated, JIT-compiled code. You can solve steady states with calibration, linearize, compute IRFs, simulate deterministic (perfect-foresight) and linear transition paths, and fit parameters to targets.
 
 ## Project Structure
 
-A typical project has the following flat layout:
-
 ```
-project/
-├── main.py              # Orchestration: run_type selection, CONFIGS, solver calls
-├── model.py             # Model assembly: create_model() → Model
-├── blocks.py            # Local ModelBlock definitions (project-specific)
-├── parameters.py        # get_params(flags), get_steady_guess(flags, params)
-├── specifications.py    # configure_model(), configure_experiment()
-├── constants.py         # Plot variables, titles, styles, series transforms
-├── plot_deterministic.py  # Plot saved deterministic / sequence results
-├── plot_irfs.py         # Plot impulse response functions
-├── .env                 # EQUILIBRIUM_PATHS__DATA_DIR and other settings
-├── Makefile             # Build targets for each run_type
-└── AGENTS.md            # This file
-```
-
-**Optional files** added as the project grows:
-- `fit_specifications.py` / `fit_manager.py` — parameter fitting to regression targets
-- `fit_time_series_specifications.py` / `fit_time_series_manager.py` — Kalman filter/smoother
-- `data_manager.py` — empirical data loading and processing
-- `model_regressions.py` — regression coefficient computation from model output
-- `plot_utils.py` — shared plotting helpers (e.g., `PlotItem` dataclass)
-- `test_*.py` — ad-hoc validation scripts
-
-## Core Architecture
-
-### Data Flow
-
-```
-CONFIGS[run_type] → RunItem(mod_spec, experiments)
-    ↓
-configure_model(mod_spec) → (flags, params, mod_spec)
-    ↓
-create_model(flags, params, label) → Model
-    ↓
-mod.solve_steady() → mod.linearize() → solver calls
-    ↓
-configure_experiment(exper) → (DetSpec, exper)
-    ↓
-solve_sequence() or solve_sequence_linear() → results
-    ↓
-plot_deterministic_results() / plot_model_irfs()
+{{PROJECT_NAME}}/
+├── main.py                # Run profiles: CONFIGS[run_type] -> RunItems -> solvers
+├── model.py               # create_model(flags, params, ...) -> finalized Model
+├── blocks.py              # Project-specific @model_block components
+├── parameters.py          # get_params(flags), get_steady_guess(flags, params)
+├── specifications.py      # configure_model(), configure_experiment()
+├── fit_specifications.py  # FIT_SPECS: parameters + targets for each fit (data only)
+├── fit_manager.py         # run_fit(): FIT_SPECS -> equilibrium.calibrate
+├── constants.py           # Horizons, plot vars, titles, styles, series transforms
+├── plot_irfs.py           # Plot saved IRFs (MODEL_GROUPS)
+├── plot_deterministic.py  # Plot saved paths (numbered PLOT_SPECS)
+├── plot_utils.py          # PlotItem dataclass
+├── data_manager.py        # Load empirical data (plot overlays)
+├── data/                  # Project data (see data/README.md)
+├── Makefile               # One target per run type, plots, check, local runs
+├── .env                   # EQUILIBRIUM_* settings (output directory, logging)
+└── AGENTS.md / CLAUDE.md  # This file
 ```
 
-### File Roles
+## Data Flow
 
-#### `main.py` — Orchestration
-
-- Defines `CONFIGS`: a dict mapping run types (e.g., `'steady'`, `'deterministic'`, `'fit_deterministic'`, `'irfs'`) to lists of `RunItem` objects.
-- Each `RunItem(mod_spec, experiments)` bundles a model specification with zero or more experiment specifications.
-- Iterates over `RunItem`s: calls `configure_model()` → `create_model()` → runs the appropriate solver.
-- `run_type` is selected by editing a variable near the top or via `--run-type` CLI argument.
-
-#### `model.py` — Model Assembly
-
-- Contains `create_model(flags, params, steady_guess, label, **kwargs) → Model`.
-- Follows this standard pattern:
-
-```python
-def create_model(flags=None, params=None, steady_guess=None, label="baseline", **kwargs):
-    default_flags = { ... }
-    flags = {**default_flags, **(flags or {})}
-
-    mod = Model(flags=flags, params=params, label=label, **kwargs)
-    mod.params.update(get_params(mod.flags))
-    mod.steady_guess.update(get_steady_guess(mod.flags, mod.params))
-
-    # Add exogenous processes
-    mod.exog_list += ['log_Z_til', ...]
-
-    # Add equations by category
-    mod.rules['intermediate'] += [...]
-    mod.rules['expectations'] += [...]
-    mod.rules['transition'] += [...]
-    mod.rules['optimality'] += [...]
-
-    # Add reusable blocks
-    mod.add_block(my_block(), rename={'AGENT': 'C', 'ATYPE': 'C'})
-
-    # Calibration equations
-    mod.rules['calibration'] += [...]
-
-    mod.finalize()  # CRITICAL: must call before solving
-    return mod
+```
+main.py: CONFIGS[run_type] = {"runs": [RunItem(model_features, experiments)], "tasks": [...]}
+    │
+    ├─ configure_model(model_features)      -> flags, params, mod_spec   (specifications.py)
+    ├─ create_model(flags, params, label=mod_spec.label)                   (model.py)
+    ├─ "steady"  -> mod.solve_steady(calibrate=True, save=True, ...)
+    ├─ "irfs"    -> mod.linearize(); mod.compute_linear_irfs(Nt_irf)
+    └─ for each experiment:
+         ├─ configure_experiment(exper)     -> DetSpec, exper            (specifications.py)
+         ├─ "deterministic"   -> deterministic.solve_sequence(det_spec, mod, Nt_deterministic)
+         ├─ "linear_sequence" -> linear.solve_sequence_linear(det_spec, mod, Nt_linear_sequence)
+         └─ "fit_*"           -> fit_manager.run_fit(mod, fit_name, solver_kind)
+                                   (the experiment entry is a FIT_SPECS key)
+Results are cached under settings.paths (keyed by model and experiment labels);
+plot_irfs.py / plot_deterministic.py load them by label.
 ```
 
-#### `blocks.py` — Model Blocks
+## Run Types
 
-- Defines project-specific `ModelBlock` components using the `@model_block` decorator:
+| Run type | Tasks | Output |
+|---|---|---|
+| `steady` | steady state (+ calibration) | cached steady state, `plots/tex/<label>_*.tex` |
+| `irfs` | steady, linearize, IRFs | cached IRFs (plot with `plot_irfs.py`) |
+| `deterministic` | steady, nonlinear transition paths | sequence results (`solver="deterministic"` in plots) |
+| `linear_sequence` | steady, linear transition paths | linear-sequence results |
+| `fit_deterministic` | calibrate `FIT_SPECS[...]` with the nonlinear solver | calibrated params, label `<model>_<fit>_deterministic` |
+| `fit_linear_sequence` | same, linear solver (fast) | label `<model>_<fit>_linear_sequence` |
 
-```python
-from equilibrium.model import model_block
+`linear_sequence` and `fit_linear_sequence` reuse the run lists of `deterministic` and `fit_deterministic`.
 
-@model_block
-def my_block(block, *, some_flag=False):
-    block.rules['intermediate'] += [
-        ('var_AGENT', 'expression using param_ATYPE'),
-    ]
-    if some_flag:
-        block.rules['optimality'] += [
-            ('control_AGENT', 'first_order_condition'),
-        ]
+## Commands
+
+```bash
+python main.py                                   # RUN_TYPE set at the top of main.py
+python main.py --run-type irfs                   # choose a profile
+python main.py --run-type irfs --main-model baseline labor   # change MAIN_MODEL
+python main.py --run-type steady --model-spec "baseline high_gam"  # one exact model (repeatable)
+python -i main.py --run-type steady              # interactive inspection afterwards
+
+make steady | irfs | deterministic | linear_sequence | fit_deterministic | fit_linear_sequence
+make irfs MAIN_MODEL="baseline labor"
+make plots              # plot_irfs.py + plot_deterministic.py
+make all                # solve everything, then plot
+make check              # py_compile every script
+make local RUN_TYPE=irfs   # outputs to ./local_data instead of the shared data dir
+
+python plot_deterministic.py --plot-number 2     # one numbered figure; --all for every figure
 ```
 
-- Blocks use **placeholder names** (e.g., `AGENT`, `ATYPE`, `INSTRUMENT`, `_GROUP`) that are substituted when added to the model via `mod.add_block(block, rename={...})`.
-- Name block factory functions with the `_block` suffix.
+## File Roles
 
-**Framework-provided blocks** (from `equilibrium.blocks`):
-- `preference_block(agent, atype, housing, labor, util_type)` — utility function with automatic SymPy differentiation
-- `investment_block(tv_inv_efficiency)` — quadratic adjustment costs
-- `st_bond_block(include_lag)` — short-term bond pricing (Euler equation)
-- `debt_block(tv_prepayment, detrend)` — long-term debt pricing with principal/spread decomposition
+### `main.py`
+- `RUN_TYPE` and `MAIN_MODEL` defaults at the top; `build_configs(main_model)` returns the `CONFIGS` dict. Variants are written as `MAIN_MODEL + ["feature"]` so switching the main model updates every profile.
+- `RunItem(features, experiments)` (from `equilibrium`) normalizes both into `ModSpec`s; `item.mod_spec.label` is the model label (`"baseline_labor"`).
+- `INIT_FROM` maps a model label to another label whose cached steady state seeds the solve. Unlisted variants fall back to `MAIN_MODEL`'s cached solution when they have none of their own.
+- `DEFAULT_EXPERIMENTS[run_type]` supplies experiments for `--model-spec` runs.
+- A failed steady-state solve raises immediately.
 
-#### `parameters.py` — Parameters & Guesses
+### `model.py`
+- `create_model(flags, params, steady_guess, label, **kwargs)`; `DEFAULT_FLAGS` holds every flag with its default.
+- Model containers keep the **first** value set for a key, so overrides passed to `Model(params=...)` win over `get_params()`. To replace a value later use `mod.params.overwrite_item(key, value)`.
+- Equations are added by rule category, then blocks; `mod.finalize()` must be the last step.
 
-- `get_params(flags) → dict`: returns the full parameter dictionary. Parameters may depend on flags.
-- `get_steady_guess(flags, params) → dict`: returns initial steady-state guesses.
-- Exogenous shock parameters follow the naming convention `PERS_<shock_name>` (persistence) and `VOL_<shock_name>` (volatility).
+### `blocks.py`
+- `@model_block` functions take `block` first and keyword-only options, and modify `block.rules`, `block.params`, `block.steady_guess`. Name them `*_block`.
+- Add with `mod.add_block(my_block(...), rename={"AGENT": "hh"}, suffix="_x", suffix_before=["_AGENT"], exclude_vars={...})`.
+- Framework blocks: `equilibrium.blocks` (`preference_block`, `investment_block`, `st_bond_block`, `debt_block`, ...).
 
-#### `specifications.py` — Model Variants & Experiments
+### `parameters.py`
+- Every parameter goes in `get_params()` with an inline comment. Shock processes need `PERS_<shock>` and `VOL_<shock>`.
+- `get_steady_guess()` provides guesses for unknowns/states; guesses may depend on flags.
 
-- `configure_model(base_mod_spec, flags, params) → (flags, params, ModSpec)`: translates human-readable feature labels into flag/parameter overrides.
-- `configure_experiment(base_exper, ...) → (DetSpec, exper)`: builds a `DetSpec` with regime-based shocks and preset parameters.
-- `ModSpec` normalizes feature lists into canonical labels: `ModSpec(['baseline', 'no_mtm'])` → label `"baseline_no_mtm"`. Supports membership checks: `'no_mtm' in mod_spec`.
+### `specifications.py`
+- `configure_model(features)` turns model feature labels into flag/param overrides. **Every model feature used in `main.py` must be handled here** (unknown features are silently ignored, so typos produce a model identical to the base one under a new label).
+- `configure_experiment(features, mod_spec=, mod=)` builds a `DetSpec` and raises `ValueError` for unknown experiments. `SHOCK_SIZES` holds default shock magnitudes.
+- `DetSpec` patterns: `add_shock(regime, shock, period, value)`; `add_regime(r, preset_par_regime={...}, time_regime=t)` for (announced) parameter changes at `t`; one regime per period for a sequence of unanticipated shocks.
 
-#### `constants.py` — Plot Configuration
+### `fit_specifications.py` / `fit_manager.py`
+- `FIT_SPECS[name]` is data: `experiment`, `Nt_by_solver`, `free_params` (`ModelParam`), `shock_params` (`ShockParam`), `point_targets` (`PointTarget(variable, time, value)`), `calibration_options`.
+- Targets are evaluated after `constants.series_transforms`. Paths include the initial steady state at `t=0`, so a shock in regime 0, period 0 first shows up at `t=1`.
+- Results are saved under `<model>_<fit>_<solver>`; read them with `read_calibrated_params([...], label=...)`.
 
-- `plot_vars`: list of variable names to include in plots.
-- `var_titles`: dict mapping variable names to display titles.
-- `series_transforms`: dict mapping variable names to `SeriesTransform` objects for unit conversions (log-to-level, differencing, percentage).
-- `mod_labels_colors_styles_markers`: dict defining display names, colors, line styles, and markers for model variants.
-- `plot_spec`: a `PlotSpec` object bundling all styling for reuse.
+### `constants.py`
+- `Nt_irf`, `Nt_linear_sequence`, `Nt_deterministic`, `Nt_plot`; `DATA_FILE`.
+- `plot_vars`, `var_titles`, `series_transforms` (explicit entries, then a rule: `log_*` -> percent deviation from period 0).
+- `STYLE_TABLE[label] = (title, color, linestyle, marker)` for model labels; `model_experiment` keys inherit the model style. Expanded to `labels/colors/styles/markers` and `plot_spec`.
+
+### Plotting
+- `plot_irfs.py`: `MODEL_GROUPS` (lists of model labels) and `SHOCK_SIZE` (in standard deviations).
+- `plot_deterministic.py`: `PLOT_SPECS = {n: PlotItem(...)}` and `DEFAULT_PLOTS`. Keep numbers stable once figures are referenced elsewhere; add new ones rather than renumbering. Use `PlotItem.style_overrides` / `plot_kwargs` for figure-specific tweaks instead of special cases in the loop.
+- `PlotItem(plot_data=True, data_start=...)` overlays columns of `data/data.csv` whose names match plotted variables (same units as the model variable).
 
 ## Equation System
 
-### Rule Categories
-
 | Category | Purpose | Example |
-|----------|---------|---------|
-| `intermediate` | Within-period calculations, identities | `('y', 'Z * (K ** alp)')` |
-| `expectations` | Forward-looking equations (use `_NEXT` suffix) | `('E_Om_K', 'bet * (uc_NEXT / uc) * Rk_NEXT')` |
-| `transition` | State evolution | `('log_K', 'np.log(K_new)')` |
-| `optimality` | First-order conditions (residual form, = 0) | `('I', 'E_Om_K - 1.0')` |
-| `calibration` | Steady-state parameter calibration (residual form) | `('bet', 'K - K_target')` |
-| `analytical_steady` | Closed-form steady-state solutions | `('R_new', 'pi_bar / bet_S')` |
-| `derived_param` | Computed parameter values (evaluated once) | `('bet_pi', 'bet / pi_bar')` |
+|---|---|---|
+| `intermediate` | Within-period definitions | `("y", "Z * K ** alp * n ** (1 - alp)")` |
+| `expectations` | Forward-looking terms (`_NEXT` suffix) | `("E_Om_K", "bet_t * (uc_NEXT / uc) * (fk_NEXT + 1 - delta)")` |
+| `transition` | State evolution | `("log_K", "np.log(K_new)")` |
+| `optimality` | Residuals (= 0) that pin down unknowns | `("I", "E_Om_K - 1.0")` |
+| `calibration` | Steady-state residuals that pin down parameters | `("bet", "KY - KY_target")` |
+| `analytical_steady` | Closed-form steady-state values | `("K", "...")` |
 
-### Variable Classifications (Automatic)
+Variables are classified automatically: `u` (unknowns from optimality), `x` (states from transition), `z` (exogenous, from `exog_list`), `E` (expectations), `params`. Expressions use `np.*` (JAX numpy). Calibration only runs with `solve_steady(calibrate=True)`.
 
-| Type | Description |
-|------|-------------|
-| `u` | Unknown/endogenous variables (solved by optimality) |
-| `x` | State variables (evolve via transition) |
-| `z` | Exogenous shock processes |
-| `params` | Model parameters |
-| `E` | Expectation variables (forward-looking) |
-
-### Equation Syntax
-
-- Equations are `(variable_name, expression_string)` tuples.
-- Expressions use NumPy (`np.exp`, `np.log`, `np.sqrt`) and JAX functions (`jax.scipy.special.erf`).
-- `_NEXT` suffix denotes next-period values in expectations: `uc_NEXT`, `K_NEXT`.
-- `_STEADY` suffix references the steady-state value of a variable.
-- `_bar` suffix by convention denotes a target or steady-state parameter value.
-- `_new` suffix by convention denotes an end-of-period value.
-- `_lag` suffix by convention denotes a previous-period value.
-- `_til` suffix denotes a deviation from steady state (used for shock processes).
-
-### Block Placeholder System
-
-Blocks use placeholder names that are substituted via `rename={}` when the block is added:
-
-```python
-# In blocks.py — generic definition
-@model_block
-def firm_block(block):
-    block.rules['intermediate'] += [
-        ('output_AGENT', 'Z * (K_AGENT ** alp_ATYPE)'),
-    ]
-
-# In model.py — instantiation for specific agents
-mod.add_block(firm_block(), rename={'AGENT': 'C', 'ATYPE': 'C'})
-mod.add_block(firm_block(), rename={'AGENT': 'U', 'ATYPE': 'U'})
-```
-
-**Common placeholder conventions**:
-- `AGENT` — agent identifier (e.g., `C`, `U`, `S`, `B`)
-- `ATYPE` — agent type for shared parameters (e.g., `C` for all constrained firm variants)
-- `INSTRUMENT` — financial instrument (e.g., `debt`, `loan`)
-- `BANK`, `BTYPE` — bank identifiers
-- `_GROUP`, `_AGE`, `_PREV`, `_FOLLOWING` — life-cycle or group identifiers
-
-**Suffix parameter**: `add_block` also accepts `suffix` and `suffix_before` for appending identifiers:
-
-```python
-mod.add_block(block, suffix='_sector1')
-mod.add_block(block, suffix='_firm', suffix_before=['_AGENT'])  # suffix inserted before placeholder
-```
-
-## Exogenous Processes
-
-Add exogenous AR(1) shock processes:
-
-```python
-mod.exog_list += ['log_Z_til']  # Manual: requires PERS_ and VOL_ params
-mod.add_exog('log_Z_til', pers=0.95, vol=0.01)  # Convenience: adds params automatically
-```
-
-Parameters follow the naming convention:
-- `PERS_log_Z_til` — AR(1) persistence coefficient
-- `VOL_log_Z_til` — innovation standard deviation
-
-## Solver Workflow
-
-### Steady State
-```python
-mod.solve_steady(calibrate=True, save=True, load_initial_guess=True)
-```
-
-### Linearization & IRFs
-```python
-mod.linearize()
-mod.compute_linear_irfs(Nt_irf=20)
-```
-
-### Deterministic Experiments (DetSpec)
-
-`DetSpec` defines multi-regime scenarios with piecewise-constant parameter changes and/or exogenous shock paths:
-
-```python
-from equilibrium import DetSpec
-from equilibrium.solvers import deterministic, linear
-
-det_spec = DetSpec(label='experiment_name')
-det_spec.add_regime(preset_par_regime={'param': new_value})
-det_spec.add_regime(preset_par_regime={...}, time_regime=20)  # regime change at t=20
-
-# Nonlinear solve
-res = deterministic.solve_sequence(det_spec, mod, Nt)
-
-# Linear solve
-res = linear.solve_sequence_linear(det_spec, mod, Nt)
-```
-
-### Calibration
-
-**Basic** (steady-state parameter calibration via rules):
-```python
-mod.rules['calibration'] += [('bet', 'K - K_target')]
-mod.solve_steady(calibrate=True)
-```
-
-**Advanced** (dynamic calibration to targets):
-```python
-from equilibrium import calibrate, PointTarget, RegimeParam, ModelParam
-
-targets = [PointTarget(var_name='K', target=6.0, regime=0)]
-params_to_cal = [ModelParam(name='bet', initial_guess=0.95)]
-result = calibrate(mod, targets, params_to_cal, spec=det_spec, Nt=100)
-```
-
-### Saving & Loading
-
-```python
-from equilibrium import read_steady_value, read_calibrated_param
-
-# Steady-state values
-val = read_steady_value('K', label='baseline')
-
-# Calibrated parameters
-bet = read_calibrated_param('bet', label='baseline', regime=0)
-
-# Results
-from equilibrium import load_sequence_result, load_deterministic_result
-result = load_sequence_result('model_label', 'experiment_label')
-```
-
-## Variable Naming Conventions
+## Naming Conventions
 
 | Pattern | Meaning | Example |
-|---------|---------|---------|
-| `var_X` | Variable for agent X | `debt_C`, `K_U` |
-| `log_var` | Log-transformed variable | `log_K`, `log_Z` |
-| `var_bar` | Steady-state / target value | `K_bar`, `ltv_bar` |
-| `var_new` | End-of-period value | `K_new`, `M_new` |
-| `var_lag` | Previous-period value | `R_lag` |
-| `var_til` | Deviation from steady state | `log_Z_til` |
-| `E_var` | Expectation variable | `E_Om_K`, `E_Lam_S` |
-| `PERS_var` | AR(1) persistence | `PERS_log_Z_til` |
-| `VOL_var` | Shock volatility | `VOL_log_Z_til` |
-| `var_bank_X` | Bank-level variable | `V_afs_bank_C` |
+|---|---|---|
+| `log_x` | log of `x` (plotted as % deviations) | `log_K`, `log_y` |
+| `x_new` | end-of-period value | `K_new` |
+| `x_NEXT` | next-period value (expectations only) | `uc_NEXT` |
+| `x_lag` | previous-period value | `R_lag` |
+| `x_til` | exogenous deviation from steady state | `log_Z_til` |
+| `tv_x` | time-varying shifter (exogenous) | `log_tv_bet` |
+| `x_bar` / `x_target` | steady-state value / calibration target | `Z_bar`, `KY_target` |
+| `E_x` | expectation variable | `E_Om_K` |
+| `PERS_z`, `VOL_z` | AR(1) persistence / innovation s.d. | `PERS_log_Z_til` |
+| `x_AGENT`, `p_ATYPE` | block placeholders (renamed on `add_block`) | `n_AGENT` |
 
-## Plotting
+Labels are joined features: model `["baseline", "labor"]` -> `baseline_labor`; plot styles for experiments use `<model>_<experiment>`.
 
-```python
-from equilibrium.plot import plot_deterministic_results, plot_model_irfs, PlotSpec
+## Settings and Outputs
 
-# IRFs
-plot_model_irfs([mod], include_list=K.plot_vars, plot_spec=K.plot_spec)
-
-# Deterministic results
-plot_deterministic_results(
-    result_labels=[('baseline', 'experiment')],
-    include_list=K.plot_vars,
-    plot_spec=K.plot_spec,
-)
-
-# With data overlay
-plot_deterministic_results(
-    [result],
-    overlay_data=empirical_data,
-    overlay_name="Data",
-    overlay_style='dashed',
-)
-```
-
-### Series Transforms
-
-```python
-from equilibrium import SeriesTransform
-
-series_transforms = {
-    'log_Y': SeriesTransform(log_to_level=True),                    # exp() before plotting
-    'inflation': SeriesTransform(diff=True, to_percent=True),       # Δ then ×100
-    'spread': SeriesTransform(scale=400.0),                         # annualize quarterly rate
-}
-```
-
-## Development Commands
+`.env` (found by searching upward from the working directory) sets `EQUILIBRIUM_*` options:
 
 ```bash
-# Run the model (uses run_type near top of main.py)
-python main.py
-
-# Run with a specific profile
-python main.py --run-type steady
-
-# REPL access after a configured run
-python -i main.py
-
-# Syntax and import validation
-python -m py_compile main.py model.py blocks.py parameters.py specifications.py
-
-# For isolated environments (no Dropbox/shared data dir)
-mkdir -p local_data
-EQUILIBRIUM_PATHS__DATA_DIR=$(pwd)/local_data python main.py
+EQUILIBRIUM_PATHS__DATA_DIR=~/equilibrium_output/{{PROJECT_SLUG}}   # cache/, plots/, logs/, debug/
+EQUILIBRIUM_LOGGING__ENABLED=true
+EQUILIBRIUM_LOGGING__LEVEL=INFO
 ```
 
-## Environment Configuration
+In code use `equilibrium.settings.get_settings().paths` (`save_dir`, `plot_dir`, `debug_dir`, `log_dir`); never hard-code output paths. Generated model code for debugging lands in `debug_dir`.
 
-The `equilibrium` package uses Pydantic-based settings with the `EQUILIBRIUM_` prefix:
+## Conventions
 
-```bash
-# .env file or shell exports
-EQUILIBRIUM_PATHS__DATA_DIR=~/Dropbox/output/project_name   # output directory
-EQUILIBRIUM_LOGGING__ENABLED=true                            # enable logging
-EQUILIBRIUM_LOGGING__LEVEL=INFO                              # log level
-```
+- PEP 8 / Black (88 columns); type hints on function signatures.
+- New parameter -> `get_params()` with a comment. New unknown/state -> a guess in `get_steady_guess()` if the default fails.
+- New model feature -> handle in `configure_model()`, add a style in `constants.STYLE_TABLE`, add the `RunItem`(s) in `main.py`.
+- New experiment -> a branch in `configure_experiment()`, then list it in the relevant `RunItem`s.
+- New fit -> an entry in `FIT_SPECS`, then `RunItem(model, ["fit_name"])` under `fit_deterministic`.
+- Do not edit generated code; change rules instead.
 
-Settings are accessed in code via:
-```python
-from equilibrium.settings import get_settings
-settings = get_settings()
-print(settings.paths.data_dir)   # resolved output directory
-print(settings.paths.save_dir)   # data_dir/cache
-print(settings.paths.plot_dir)   # data_dir/plots
-```
+## Validation
 
-## Coding Conventions
+- After model edits: `python main.py --run-type steady` must converge (it raises otherwise). Check that calibrated parameters are sensible (e.g. `bet < 1`).
+- `make check` for syntax/import errors across scripts.
+- `python main.py --run-type irfs` then `python plot_irfs.py` for a quick look at dynamics. `linear_sequence` vs `deterministic` results should agree for small shocks.
+- Use `make local` (or `EQUILIBRIUM_PATHS__DATA_DIR=...`) for throwaway runs that should not touch the shared output directory.
 
-- Follow PEP 8: 4-space indentation, `snake_case` for functions and variables.
-- Name `ModelBlock` factory functions with the `_block` suffix.
-- Use placeholder names in blocks (`AGENT`, `ATYPE`, etc.) so `add_block(..., rename={...})` can instantiate them for multiple agents.
-- Store calibration targets in `mod.params` with descriptive names.
-- Suffix agent-specific variables with the agent tag (e.g., `_U`, `_C`, `_S`).
-- Add every new parameter to `get_params()` with an inline comment.
-- Add initial guesses for new endogenous variables to `get_steady_guess()`.
-- Always call `mod.finalize()` at the end of `create_model()`.
-- Never hard-code file paths; use `settings.paths` or `resolve_output_path()`.
+## Growing the Project
 
-## Common Workflows
-
-**Add a new parameter:**
-1. Add to `get_params()` in `parameters.py` with a comment.
-2. Use in the relevant equation in `model.py` or `blocks.py`.
-3. Run `python main.py` to validate.
-
-**Add a new block:**
-1. Define `new_block()` in `blocks.py` using `@model_block`.
-2. Populate `block.rules['intermediate']`, `block.rules['optimality']`, etc.
-3. Call `mod.add_block(new_block(), rename={...})` in `create_model()`.
-4. Add initial guesses to `get_steady_guess()` if needed.
-
-**Create a model variant:**
-1. Add a `RunItem` entry to `CONFIGS[run_type]` in `main.py`.
-2. Handle the feature label in `configure_model()` in `specifications.py`.
-3. Add conditional logic in `create_model()` if needed.
-
-**Add a deterministic experiment:**
-1. Define experiment handling in `configure_experiment()` in `specifications.py`.
-2. Add preset parameter changes and/or shock sequences to the `DetSpec`.
-3. Add a `RunItem` with the experiment list in `CONFIGS['deterministic']`.
-
-**Run the full pipeline:**
-```bash
-make all     # or manually:
-python main.py --run-type steady
-python main.py --run-type deterministic
-python main.py --run-type irfs
-python plot_deterministic.py
-python plot_irfs.py
-```
-
-## Testing and Validation
-
-- **Steady-state convergence** is the primary validation: after model edits, run `python main.py` with `run_type = 'steady'` and confirm convergence.
-- **Deterministic / linear-sequence solves** serve as regression tests: confirm the solver converges and saved output matches expectations.
-- Use `python -m py_compile` for lightweight syntax validation.
-- For block-level debugging, use `python -i main.py` for interactive exploration.
-- Document new shocks or parameters with inline comments.
-
-## Dependencies
-
-- **equilibrium**: The core modeling framework. Must be installed (`pip install -e .`) or available on `PYTHONPATH`.
-  - Source: `~/dev/equilibrium` (or wherever installed)
-  - Docs: See `README.md` and `CLAUDE.md` in the equilibrium repo
-- **JAX**: Required by equilibrium for automatic differentiation and JIT compilation.
-- **NumPy, SciPy, Matplotlib**: Standard scientific Python stack.
-- **py_tools** (optional): Utility package for regressions, I/O, and data manipulation.
+Patterns used in larger projects, not included here:
+- Time-series fitting (Kalman smoother via `equilibrium.estimation`) to recover shock paths from data, then replaying them as `DetSpec` regimes.
+- `FunctionalTarget`s for regression coefficients or other moments computed from simulated paths.
+- Writing plotted extrema or parameter tables to LaTeX (`write_latex_property_list`, `save_calibrated_params_to_latex`).
+- A `replication/` package and Makefile targets for building a replication archive.

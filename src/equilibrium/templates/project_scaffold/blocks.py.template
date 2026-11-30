@@ -1,0 +1,46 @@
+"""Project-specific model blocks.
+
+A block is a reusable bundle of rules, parameters and guesses. Write blocks
+with the ``@model_block`` decorator and add them in ``model.py`` with
+``mod.add_block(block(), rename={...}, suffix=...)``.
+
+Placeholders such as ``AGENT`` or ``ATYPE`` in variable names let one block
+be instantiated several times, e.g. ``rename={"AGENT": "hh"}`` turns
+``n_AGENT`` into ``n_hh``. Name block factories with a ``_block`` suffix.
+"""
+
+from equilibrium.model import model_block  # noqa: F401
+
+
+# >>> example
+@model_block
+def labor_supply_block(block, *, calibrate_hours: bool = True):
+    """Endogenous labor supply with separable disutility of hours.
+
+    Requires the model to define ``w`` (wage) and ``uc`` (marginal utility of
+    consumption). Adds the unknown ``n`` (hours).
+    """
+    block.params.update(
+        {
+            "chi": 5.0,  # disutility weight on hours (calibrated below)
+            "frisch": 1.0,  # Frisch elasticity
+            "n_target": 1.0 / 3.0,  # steady-state hours target
+        }
+    )
+    block.steady_guess.update({"n": 1.0 / 3.0})
+
+    block.rules["optimality"] += [
+        ("n", "w * uc - chi * n ** (1.0 / frisch)"),
+    ]
+
+    if calibrate_hours:
+        block.rules["calibration"] += [
+            ("chi", "n - n_target"),
+        ]
+
+
+# <<< example
+# blank: # @model_block
+# blank: # def my_block(block, *, some_flag: bool = False):
+# blank: #     block.params.update({"param_ATYPE": 1.0})
+# blank: #     block.rules["intermediate"] += [("var_AGENT", "param_ATYPE * x")]

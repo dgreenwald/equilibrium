@@ -56,39 +56,20 @@ pre-commit run --all-files
 
 ### Project Scaffolding
 ```bash
-# Create a new project with a working RBC example
-equilibrium init my_project
+equilibrium init my_project            # working RBC example
+equilibrium init my_project --blank    # same structure, empty model
+equilibrium init . --force             # add missing scaffold files, never overwrite
 
 cd my_project
-python main.py  # Run the example immediately
+make steady irfs deterministic plots   # or: python main.py --run-type <type>
 ```
 
-The scaffolding utility creates a minimal, flat project structure:
-```
-my_project/
-├── main.py              # Main execution script
-├── model.py             # Model specification (RBC example)
-├── parameters.py        # Parameter values and guesses
-├── constants.py         # Plotting configuration
-├── .env                 # Environment variable configuration (optional)
-├── README.md            # Project documentation
-└── .gitignore           # Git ignore patterns
-```
+Templates live in `src/equilibrium/templates/project_scaffold/`. `cli/scaffold.py` renders **every** `*.template` file there (recursively), so adding a file needs no code change:
+- `name.ext.template` -> `name.ext`; `gitignore.template` / `env.template` -> `.gitignore` / `.env`
+- `{{PROJECT_NAME}}`, `{{PROJECT_SLUG}}`, `{{PROJECT_ENV}}` are substituted with plain string replacement
+- Lines between `# >>> example` and `# <<< example` are the RBC example (dropped with `--blank`); `# blank: <code>` lines appear only with `--blank`
 
-**Features:**
-- Working RBC example that runs immediately (matches README Quick Start)
-- Flat structure ideal for small-to-medium projects
-- Well-documented with inline comments explaining each section
-- Shows calibration example (commented out but ready to use)
-- Demonstrates steady state, IRFs, and deterministic experiments
-- Easy to modify: replace RBC equations with your own model
-
-**Growing your project:**
-As projects evolve, you may want to:
-- Add `specifications.py` for complex model variant configurations
-- Create separate `plot_irfs.py`, `analyze_*.py` scripts for reusable analysis
-- Add `blocks.py` for custom reusable model components
-- Move to `model/` subdirectory structure for larger codebases (10+ files)
+Generated layout: `main.py` (`CONFIGS` of `RunItem`s per run type), `model.py`, `blocks.py`, `parameters.py`, `specifications.py` (`configure_model` / `configure_experiment`), `fit_specifications.py` + `fit_manager.py`, `constants.py`, `plot_irfs.py`, `plot_deterministic.py` + `plot_utils.py`, `data_manager.py` + `data/`, `Makefile`, `AGENTS.md` (+ `CLAUDE.md` importing it), `README.md`, `.env`, `.gitignore`. `tests/test_scaffold.py` checks rendering and runs the example end to end. Keep the generated example passing `ruff` and `black`.
 
 ## Architecture Overview
 

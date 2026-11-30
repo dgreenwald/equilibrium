@@ -1,102 +1,233 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""Main execution script.
+"""Run model configurations for {{PROJECT_NAME}}.
 
-This script demonstrates the typical equilibrium workflow:
-1. Create model
-2. Solve steady state
-3. Compute impulse responses and plot
-4. Run deterministic experiments and plot
+Usage
+-----
+python main.py                                  # uses RUN_TYPE below
+python main.py --run-type irfs
+python main.py --run-type irfs --main-model baseline labor
+python main.py --run-type steady --model-spec "baseline high_gam"
+make irfs MAIN_MODEL="baseline labor"            # same, via the Makefile
 
-CUSTOMIZATION:
-- Modify run_list to control which steps execute
+Each run type in ``CONFIGS`` lists ``RunItem(model_features, experiments)``
+entries and the ``tasks`` to perform for each. Feature labels are translated
+into flags/params in ``specifications.py``.
 """
 
+import argparse
+
+from equilibrium import RunItem
+from equilibrium.solvers import deterministic, linear
+
 import constants as K
+from fit_manager import run_fit
 from model import create_model
+from specifications import configure_experiment, configure_model
 
-# Control execution steps
-run_list = [
-    "steady",  # Solve steady state
-    "irfs",  # Compute impulse responses
-    "plot_irfs",  # Plot IRFs
-    "deterministic",  # Run deterministic transition experiment
-    "plot_deterministic",  # Plot deterministic results
-]
+# =============================================================================
+# Defaults (edit these, or override from the command line)
+# =============================================================================
 
-# Create model
-print("\nCreating model...")
-mod = create_model(label="baseline")
+RUN_TYPE = "steady"
+# RUN_TYPE = "irfs"
+# RUN_TYPE = "deterministic"
+# RUN_TYPE = "linear_sequence"
+# RUN_TYPE = "fit_deterministic"
+# RUN_TYPE = "fit_linear_sequence"
 
-# Solve steady state
-if "steady" in run_list:
-    print("\nSolving steady state...")
-    mod.solve_steady(
-        calibrate=True,  # Calibrate parameters (e.g., bet to match K target)
-        save=True,  # Cache steady state
-        load_initial_guess=True,  # Load previous solution as guess
+MAIN_MODEL = ["baseline"]
+
+# Seed a variant's steady-state solve from another model's cached solution.
+# Variants not listed fall back to MAIN_MODEL's solution when it exists.
+INIT_FROM = {
+    # >>> example
+    "baseline_labor_high_gam": "baseline_labor",
+    # <<< example
+}
+
+# =============================================================================
+# Configuration profiles
+# =============================================================================
+
+
+def build_configs(main_model: list[str]) -> dict:
+    """Return ``{run_type: {"runs": [...], "tasks": [...]}}``."""
+    configs = {
+        "steady": {
+            "runs": [
+                RunItem(main_model),
+                # >>> example
+                RunItem(main_model + ["labor"]),
+                RunItem(main_model + ["high_delta"]),
+                # <<< example
+            ],
+            "tasks": ["steady"],
+        },
+        "irfs": {
+            "runs": [
+                RunItem(main_model),
+                # >>> example
+                RunItem(main_model + ["labor"]),
+                RunItem(main_model + ["high_gam"]),
+                # <<< example
+            ],
+            "tasks": ["steady", "irfs"],
+        },
+        "deterministic": {
+            "runs": [
+                # >>> example
+                RunItem(main_model, ["tfp_shock", "tfp_path", "delta_regime"]),
+                RunItem(main_model + ["labor"], ["tfp_shock"]),
+                # <<< example
+                # blank: RunItem(main_model, []),
+            ],
+            "tasks": ["steady", "deterministic"],
+        },
+        "fit_deterministic": {
+            "runs": [
+                # >>> example
+                RunItem(main_model, ["tfp_fit"]),
+                # <<< example
+                # blank: RunItem(main_model, []),
+            ],
+            "tasks": ["fit_deterministic"],
+        },
+    }
+
+    # Linear variants reuse the nonlinear run lists with a different solver.
+    configs["linear_sequence"] = {
+        "runs": configs["deterministic"]["runs"],
+        "tasks": ["steady", "linear_sequence"],
+    }
+    configs["fit_linear_sequence"] = {
+        "runs": configs["fit_deterministic"]["runs"],
+        "tasks": ["fit_linear_sequence"],
+    }
+    return configs
+
+
+# Experiments used when models are given explicitly with --model-spec.
+DEFAULT_EXPERIMENTS = {
+    "steady": [],
+    "irfs": [],
+    # >>> example
+    "deterministic": ["tfp_shock"],
+    "linear_sequence": ["tfp_shock"],
+    "fit_deterministic": ["tfp_fit"],
+    "fit_linear_sequence": ["tfp_fit"],
+    # <<< example
+}
+
+# =============================================================================
+# Execution
+# =============================================================================
+
+
+def get_initial_guess_label(mod, main_label: str) -> str | None:
+    """Return a cached model label to seed ``mod``'s steady-state solve."""
+    if mod.label in INIT_FROM:
+        return INIT_FROM[mod.label]
+    if mod.label == main_label:
+        return None
+    if mod._steady_snapshot_path().exists():
+        return None  # own cached solution is the best guess
+    if mod._steady_snapshot_path(_from_label=main_label).exists():
+        return main_label
+    return None
+
+
+def solve_steady(mod, main_label: str):
+    """Solve (and calibrate) the steady state, raising on failure."""
+    result = mod.solve_steady(
+        calibrate=True,
+        save=True,
+        load_initial_guess=True,
+        initial_guess_from_label=get_initial_guess_label(mod, main_label),
+        save_tex=True,
     )
-    print("✓ Steady state solved!")
+    if not result.success:
+        raise RuntimeError(
+            f"Steady-state solve failed for model {mod.label!r}: {result.message}"
+        )
+    return result
 
-# Compute impulse response functions
-if "irfs" in run_list:
-    print("\nComputing IRFs...")
-    mod.linearize()  # First-order approximation around steady state
-    mod.compute_linear_irfs(K.Nt_irf)
-    print("✓ IRFs computed!")
 
-# Plot IRFs
-if "plot_irfs" in run_list:
-    print("\nPlotting IRFs...")
-    from equilibrium.plot import plot_model_irfs
+def run(run_type: str, runs: list[RunItem], main_label: str) -> None:
+    """Execute the tasks of ``run_type`` for every ``RunItem``."""
+    tasks = build_configs([])[run_type]["tasks"]
 
-    plot_model_irfs(
-        [mod],  # List of models (can compare multiple)
-        include_list=K.plot_vars,  # Variables to plot
-        plot_spec=K.plot_spec,  # Styling (colors, titles, transforms)
-        plot_type="pdf",  # Output format (pdf/png)
-        max_per_page=16,  # Layout
-        n_per_row=4,
+    for item in runs:
+        flags, params, mod_spec = configure_model(item.mod_spec)
+        mod = create_model(flags, params=params, label=mod_spec.label)
+        print(f"\n=== {run_type}: {mod.label} ===")
+
+        if "steady" in tasks:
+            solve_steady(mod, main_label)
+
+        if "irfs" in tasks:
+            mod.linearize()
+            mod.compute_linear_irfs(K.Nt_irf)
+
+        for exper in item.experiments:
+            if "fit_deterministic" in tasks:
+                run_fit(mod, exper, solver_kind="deterministic")
+                continue
+            if "fit_linear_sequence" in tasks:
+                run_fit(mod, exper, solver_kind="linear_sequence")
+                continue
+
+            det_spec, exper = configure_experiment(exper, mod_spec=mod_spec, mod=mod)
+
+            if "linear_sequence" in tasks:
+                linear.solve_sequence_linear(det_spec, mod, K.Nt_linear_sequence)
+
+            if "deterministic" in tasks:
+                deterministic.solve_sequence(
+                    det_spec, mod, K.Nt_deterministic, save_regime_steady=True
+                )
+
+
+def parse_args(argv=None):
+    run_types = sorted(build_configs([]))
+    parser = argparse.ArgumentParser(description="Run {{PROJECT_NAME}} models.")
+    parser.add_argument(
+        "--run-type",
+        choices=run_types,
+        default=RUN_TYPE,
+        help=f"Configuration profile to execute (default: {RUN_TYPE}).",
     )
-
-# Run deterministic regime-switching experiment
-if "deterministic" in run_list:
-    print("\nRunning deterministic experiment...")
-
-    from equilibrium.solvers import deterministic
-    from equilibrium.solvers.det_spec import DetSpec
-
-    # Configure experiment with a descriptive label
-    # Example: Experiment with regime change in depreciation rate
-    det_spec = DetSpec(label="low_depreciation")
-    det_spec.add_regime(0, preset_par_regime={"delta": 0.05})
-
-    # Example: Experiment with a TFP shock
-    # det_spec = DetSpec(label="tfp_shock")
-    # # Arguments: regime, shock_var, shock_per (persistence), shock_val (value)
-    # det_spec.add_shock(0, "log_Z_til", 0, 0.01)
-
-    # Solve transition path (nonlinear)
-    Nt = 100  # Number of periods
-    res = deterministic.solve_sequence(det_spec, mod, Nt)
-    print("✓ Deterministic transition solved!")
-
-# Plot deterministic results
-if "plot_deterministic" in run_list:
-    print("\nPlotting deterministic results...")
-    from equilibrium.plot import plot_deterministic_results
-
-    # Load and plot results by label (model_label, experiment_label)
-    # Results are automatically loaded from the saved cache
-    plot_deterministic_results(
-        result_labels=[("baseline", "low_depreciation")],  # Can compare multiple experiments
-        include_list=K.plot_vars,
-        plot_spec=K.plot_spec,  # Styling (colors, titles, transforms)
-        plot_type="pdf",
-        max_per_page=16,
-        n_per_row=4,
+    parser.add_argument(
+        "--main-model",
+        nargs="+",
+        default=MAIN_MODEL,
+        help="Features of the main model, e.g. --main-model baseline labor",
     )
+    parser.add_argument(
+        "--model-spec",
+        action="append",
+        default=None,
+        help=(
+            "Run one exact model instead of the CONFIGS list; repeatable. "
+            'Space-separated features, e.g. --model-spec "baseline labor".'
+        ),
+    )
+    return parser.parse_args(argv)
 
-print("\n" + "=" * 60)
-print("✓ Execution complete!")
-print("=" * 60)
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    main_model = list(args.main_model)
+    main_label = RunItem(main_model).label
+
+    if args.model_spec:
+        runs = [
+            RunItem(spec.split(), DEFAULT_EXPERIMENTS.get(args.run_type, []))
+            for spec in args.model_spec
+        ]
+    else:
+        runs = build_configs(main_model)[args.run_type]["runs"]
+
+    run(args.run_type, runs, main_label)
+
+
+if __name__ == "__main__":
+    main()
