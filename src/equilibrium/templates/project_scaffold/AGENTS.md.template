@@ -82,8 +82,9 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 ## File Roles
 
 ### `main.py`
-- `RUN_TYPE` and `MAIN_MODEL` defaults at the top; `build_configs(main_model)` returns the `CONFIGS` dict. Variants are written as `MAIN_MODEL + ["feature"]` so switching the main model updates every profile.
+- `RUN_TYPE` and `MAIN_MODEL` defaults at the top; `build_configs(main_model)` returns the `CONFIGS` dict. Variants are written as `main + "feature"` (with `main = ModSpec(MAIN_MODEL)`), so switching the main model updates every profile.
 - `RunItem(features, experiments)` (from `equilibrium`) normalizes both into `ModSpec`s; `item.mod_spec.label` is the model label (`"baseline_labor"`).
+- `ModSpec` arithmetic returns new specs: `spec + "labor"`, `spec + ["a", "b"]`, `spec - "no_mtm"` (also `spec.plus(...)` / `spec.without(...)`). Queries: `"x" in spec`, `spec.has_any(...)`, `spec.has_all(...)`, `spec.only_one_of(...)` (raises if several are present). `ModSpec.coerce(x)` accepts a str, list or ModSpec. Specs compare and hash by their feature list.
 - `INIT_FROM` maps a model label to another label whose cached steady state seeds the solve. Unlisted variants fall back to `MAIN_MODEL`'s cached solution when they have none of their own.
 - `DEFAULT_EXPERIMENTS[run_type]` supplies experiments for `--model-spec` runs.
 - A failed steady-state solve raises immediately.

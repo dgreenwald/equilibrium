@@ -1,10 +1,10 @@
 """Run the fits described in ``fit_specifications.FIT_SPECS``."""
 
-from equilibrium import ModelParam, PointTarget, ShockParam, calibrate
+from equilibrium import ModelParam, ModSpec, PointTarget, ShockParam, calibrate
 
 import constants as K
 from fit_specifications import FIT_SPECS
-from specifications import coerce_modspec, configure_experiment
+from specifications import configure_experiment
 
 SOLVERS = ("deterministic", "linear_sequence")
 
@@ -66,7 +66,7 @@ def run_fit(mod, base_fit, solver_kind: str = "deterministic"):
     if solver_kind not in SOLVERS:
         raise ValueError(f"solver_kind must be one of {SOLVERS}, got {solver_kind!r}")
 
-    fit_name = coerce_modspec(base_fit).label
+    fit_name = ModSpec.coerce(base_fit).label
     fit_spec = get_fit_spec(fit_name)
     Nt = fit_spec["Nt_by_solver"][solver_kind]
 

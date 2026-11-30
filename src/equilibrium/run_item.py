@@ -14,13 +14,6 @@ from .modspec import ModSpec
 SpecInput = ModSpec | str | Iterable[str] | None
 
 
-def _coerce_modspec(spec: SpecInput) -> ModSpec:
-    """Normalize a raw specification into a ModSpec instance."""
-    if isinstance(spec, ModSpec):
-        return spec
-    return ModSpec(spec)
-
-
 @dataclass(frozen=True, init=False)
 class RunItem:
     """
@@ -55,10 +48,10 @@ class RunItem:
         experiments: Iterable[SpecInput] | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        object.__setattr__(self, "mod_spec", _coerce_modspec(mod_spec))
+        object.__setattr__(self, "mod_spec", ModSpec.coerce(mod_spec))
 
         normalized_experiments = tuple(
-            _coerce_modspec(experiment) for experiment in (experiments or ())
+            ModSpec.coerce(experiment) for experiment in (experiments or ())
         )
         object.__setattr__(self, "experiments", normalized_experiments)
         object.__setattr__(self, "metadata", metadata if metadata is not None else {})

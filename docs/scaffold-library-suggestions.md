@@ -1,0 +1,252 @@
+# Moving project-side code into `equilibrium`
+
+Suggestions from consolidating the project scaffold (`equilibrium init`) and reviewing a mature project built on it (`bank_capital`). Each item names the code that projects currently write themselves, proposes a package API, and says what the scaffold could then drop.
+
+The guiding rule: **anything that is not about a specific model belongs in the package**. That covers label conventions, result I/O, spec construction from data, plotting plumbing and LaTeX export. Projects should keep only equations, parameters, feature-to-flag mappings, experiment definitions, and lists of what to run and plot.
+
+Priorities: **P1** = duplicated in every project or works around a private API. **P2** = substantial project code that is generic. **P3** = convenience.
+
+---
+
+## P1 — Small, high-value fixes
+
+### 1. `ModSpec` helpers — **done**
+
+**Was:** Every module re-implemented `_coerce_modspec(spec)` (bank_capital had copies in `specifications.py`, `fit_manager.py`, `plot_utils.py`; scaffold2 had another). `_strip_experiment_modifiers()` and `_get_fit_time_series_experiment()` rebuilt a `ModSpec` without some features. `RunItem` had a private `_coerce_modspec`.
+
+**Implemented** in `src/equilibrium/modspec.py`:
+```python
+ModSpec.coerce(spec) -> ModSpec            # identity for ModSpec; wraps str/list/None
+spec + "labor"; spec + ["a", "b"]          # == spec.plus(...); skips features already present
+spec - "no_mtm"; spec - ["a", "b"]         # == spec.without(...); ignores absent features
+["baseline"] + spec; "baseline" + spec     # __radd__
+spec.has_any(*f); spec.has_all(*f)
+spec.only_one_of(*f) -> str | None         # raises ValueError if more than one present
+ModSpec(other_modspec)                     # now copies features (previously collapsed to one feature)
+```
+Specs compare and hash by their ordered feature list, so `RunItem`s now compare by value too. Canonical (sorted) ordering was not added.
+
+**Scaffold:** `coerce_modspec` removed from `specifications.py`; `main.py` writes variants as `main + "labor"`.
+
+### 2. Public "cached steady state exists" check
+
+**Today:** `main.py` (scaffold and bank_capital) calls the private `mod._steady_snapshot_path()` and `mod._steady_snapshot_path(_from_label=...)` to decide where to seed a solve.
+
+**Proposal:** `Model.has_cached_steady(label: str | None = None, calibrated: bool | None = None) -> bool`.
+
+### 3. Unify `INIT_FROM` with `Model(fallback_labels=...)`
+
+**Today:** `Model.__init__` already accepts `fallback_labels`, and `solve_steady` tries those labels' cached solutions when its own fail. Separately, projects hand-roll `INIT_FROM` + `get_initial_guess_from_label()` and pass the result through `initial_guess_from_label`. The two mechanisms overlap and order differently: `fallback_labels` is tried only after the model's own cache fails, while `initial_guess_from_label` is used first.
+
+**Proposal:** Document one mechanism. Either:
+- make `solve_steady(initial_guess_from=["a", "b"])` accept an ordered list, used only when the model has no cache of its own; or
+- extend `fallback_labels` with a `prefer_fallback_when_uncached=True` behaviour.
+
+Then the scaffold passes `fallback_labels=[INIT_FROM.get(label), main_label]` to `create_model` and deletes `get_initial_guess_label()`.
+
+### 4. `solve_steady(..., raise_on_failure=True)`
+
+**Today:** Every runner checks `if not result.success: raise RuntimeError(...)`. In a batch run, a silently failed steady state then poisons IRFs, sequences and fits with a confusing downstream error.
+
+**Proposal:** Add a keyword (default `False` for compatibility) that raises a `SteadyStateError` carrying the label, the residual norm and the worst residual equations.
+
+### 5. `DetSpec` from a matrix of innovations
+
+**Today:** The scaffold's `tfp_path` experiment and bank_capital's `_build_det_spec_from_fit_time_series` and gradual-shock branches all loop `add_regime(t, time_regime=t)` + `add_shock(t, ...)` to feed in a sequence of unanticipated shocks. Each also carries its own tolerance filter and a per-period preset-parameter path (`afs_shifter`).
+
+**Proposal:**
+```python
+DetSpec.from_innovations(
+    innovations,               # (T, n_shocks) array or DataFrame
+    shock_names,               # columns, if array
+    *, label=None, tol=0.0,
+    preset_par_paths=None,     # {param: length-T array} -> per-regime presets
+    anticipated=False,         # True -> single regime, all shocks at once (news)
+    start_regime=0,
+)
+```
+`anticipated=True` covers the perfect-foresight alternative with one regime whose shocks hit at periods `0..T-1`. Projects then switch between the two interpretations with a flag instead of separate code paths.
+
+### 6. Remove the `t=0` timing pitfall
+
+**Today:** Deterministic paths include the initial steady state at index 0, so a regime-0, period-0 shock first appears at `t=1`. IRFs start at impact (`t=0`). `PointTarget(time=...)` and plotting therefore use different conventions for "impact" depending on the solver. The scaffold's fit example and AGENTS.md have to explain this.
+
+**Proposal:** At minimum, document it in `PointTarget` and `DetSpec`. Better, add `PointTarget(..., time_from="impact")` (or a `horizon=` alias) that resolves to the right index for each solver, and expose `result.impact_index`.
+
+---
+
+## P2 — Generic machinery that projects currently own
+
+### 7. Fit specifications as package data types
+
+**Today:** bank_capital's `fit_manager.py` (344 lines) and the scaffold's `fit_manager.py` turn tuple-based `FIT_SPECS` into `ModelParam`/`ShockParam`/`PointTarget`. They also look up horizons per solver, apply per-model initial-guess overrides (`apply_guess_overrides`), build save labels and print summaries. None of this is model-specific.
+
+**Proposal:** A declarative `FitSpec` plus a runner:
+```python
+from equilibrium import FitSpec, run_fit
+
+FIT_SPECS = {
+    "tfp_fit": FitSpec(
+        experiment="tfp_shock",
+        Nt={"deterministic": 100, "linear_sequence": 40},
+        params=[ModelParam("PERS_log_Z_til", 0.95, (0.5, 0.995)),
+                ShockParam("log_Z_til", 0.01, (0.0, 0.05))],
+        targets=[PointTarget("log_y", 1, 1.2), PointTarget("log_y", 9, 0.6)],
+        guess_overrides={"baseline_labor": {"PERS_log_Z_til": 0.9}},
+        options=dict(tol=1e-8, maxiter=50),
+    ),
+}
+
+result = run_fit(mod, FIT_SPECS["tfp_fit"], solver="linear_sequence",
+                 build_spec=configure_experiment,     # callback: exper -> DetSpec
+                 series_transforms=K.series_transforms,
+                 label=None)                          # default: f"{mod.label}_{name}_{solver}"
+print(result.summary())                               # params, per-target model/target/resid
+```
+Related additions:
+- `initialize_from_saved="latest"`: warm-start from the last fit of the same label. bank_capital pops this option manually.
+- `CalibrationResult.summary()` and `CalibrationResult.target_table()`, which replace `summarize_fit_result`.
+- A `fit_label(model_label, fit_name, solver)` convention function, shared by saving and `read_calibrated_params`.
+
+**Scaffold impact:** Remove `fit_manager.py`. `fit_specifications.py` becomes typed and validated: inverted bounds and unknown parameters fail early, not mid-optimization.
+
+### 8. Calibration "families" (reading fitted parameters across variants)
+
+**Today:** bank_capital's `constants.get_calibration_model_label()` / `get_calibration_run_label()` map variants (`capital_structure_no_mtm`) onto the model whose fit they inherit (`capital_structure`). `specifications._get_fitted_inv_efficiency_shock()` then tries several solver labels in order. Every project with fitted parameters ends up with this indirection.
+
+**Proposal:**
+```python
+read_calibrated_params(names, label=[label_a, label_b], default=None)  # first hit wins
+Model(..., calibration_source="capital_structure_tfp_fit_linear_sequence")
+# -> parameters saved under that label are applied before solve_steady
+```
+With `calibration_source`, a variant automatically reuses its parent's fitted values. The project then only declares the mapping and no longer threads values through `get_params`.
+
+### 9. Time-series (Kalman) fitting workflow
+
+**Today:** bank_capital's `fit_time_series_manager.py` (248 lines) does the following, all through the package's own `build_state_space` / `StateSpaceEstimates`:
+- builds the state space;
+- runs the filter, state smoother and shock smoother;
+- converts the smoothed states into a `DeterministicResult` (computing intermediates and adding steady states back);
+- saves and loads the smoothed innovations in an ad hoc `.npz`;
+- trims a prepended zero observation;
+- zeroes the volatilities of inactive shocks (`update_active_shocks` in `model.py`).
+
+Only the observable mapping and data loading are project-specific.
+
+**Proposal:**
+```python
+from equilibrium.estimation import smooth_shocks
+
+res = smooth_shocks(
+    mod, data,                       # DataFrame or array
+    observables={"log_r5": "r5_data", ...},
+    active_shocks=[...],             # others get VOL = 0 on a copy of mod
+    meas_err=None, zero_initial_state=False, prepend_zero_observation=False,
+)
+res.result          # DeterministicResult of smoothed paths (plottable, saveable)
+res.innovations     # DataFrame (T x shocks)
+res.log_like
+res.save(label) / SmoothedShocks.load(model_label, label)
+DetSpec.from_innovations(res.innovations)   # replay nonlinearly (item 5)
+```
+Also add `Model.with_active_shocks(shocks) -> Model`. It is a cheap `update_copy` that sets the other `VOL_*` parameters to zero, replacing `update_active_shocks`, which mutates parameters in place with `overwrite_item`.
+
+**Scaffold impact:** A `fit_time_series` run type becomes about 10 lines. It could then be added to the scaffold; today it is left out because of its size.
+
+### 10. Plot specifications and overlays
+
+**Today:** bank_capital's `plot_utils.py` and `plot_deterministic.py` (≈900 lines combined) and the scaffold's `plot_utils.py` reimplement several pieces:
+- **`PlotItem`:** a result-label list plus solver kind, horizon, deviation options, legend exclusions and layout, with a `solution_kind -> result_kind` map. That map exists only because the names differ: the nonlinear solver is `deterministic`, but its saved kind is `sequence`.
+- **Per-figure style overrides:** bank_capital resorts to `if plot_no == 44:` blocks.
+- **`build_overlay_series_transforms`:** copies each `SeriesTransform` and turns off `diff` for data that is already in deviations.
+- **`resolve_deterministic_include_list`:** swaps a variable depending on whether data is overlaid.
+- **`load_overlay_data`:** turns a DataFrame aligned to a start date into a `{var: array}` overlay.
+
+**Proposal:**
+- A public `equilibrium.plot.ResultPlot` (the scaffold's `PlotItem`, generalized) with `.render(plot_spec=..., overlay=...)`. Include `style_overrides`, `deviation_from`, and a `solver=` argument that accepts solver names (`"deterministic"`, `"linear_sequence"`) as well as result kinds.
+- Make `result_kind` accept `"deterministic"` as an alias for `"sequence"`. Or, better, rename the saved kind so that solver names and result kinds match.
+- `plot_deterministic_results(overlay_data=<DataFrame>, overlay_start="2021-01-01")`: accept a date-indexed DataFrame directly, aligning `overlay_start` with period 0.
+- `overlay_series_transforms="no_diff"` (or `SeriesTransform.replace(diff=False)`, given that it is a dataclass) instead of a hand-built copy.
+- Allow `include_list` entries like `{"model": "log_loans_new", "data": "log_loans_new_to_y"}`, or a `variable_aliases` mapping, for variables whose name differs between model and data.
+- The overlay series ("Data") does not appear in the legend in the current output (seen while testing the scaffold). This looks like a plotting bug.
+
+**Scaffold impact:** Remove `plot_utils.py`; `plot_deterministic.py` shrinks to the `PLOT_SPECS` dict and a loop.
+
+### 11. LaTeX export of results
+
+**Today:**
+- bank_capital's `save_plot_extrema_to_latex` (≈60 lines) re-reads the CSV that `plot_deterministic_results` just wrote. It then computes min/max/abs/last per (group, variable) and writes a property list with `write_latex_property_list`.
+- scaffold2's `_write_regime_param_files` writes per-regime preset parameters to `.tex` files and was marked `# TODO: this should be internal to equilibrium`.
+- `save_tex=True` on `solve_steady` already exists. These are its missing siblings.
+
+**Proposal:**
+- `plot_deterministic_results(..., save_extrema_tex=True, tex_key="fig3")`, or a standalone `save_result_extrema_to_latex(results_or_csv, key=..., stats=("min","max","last"))`.
+- `DetSpec.save_params_to_latex(path=None, floatfmt=".4f")`, defaulting to `settings.paths.plot_dir / "tex"`.
+- `save_calibrated_params_to_latex(label)` already exists. Make sure `run_fit` (item 7) can call it with `save_tex=True`.
+- A shared `latex_key(value)` sanitizer (bank_capital's `_latex_key_part`) so keys are consistent across all of these.
+
+### 12. Style tables for models and experiments
+
+**Today:** Every `constants.py` defines `{label: (title, color, style, marker)}`, splits it into four dicts, and loops to add `model_experiment` keys that inherit the model's style. Scaffold2's version of this loop was broken.
+
+**Proposal:**
+```python
+plot_spec = PlotSpec.from_style_table(
+    STYLE_TABLE, var_titles=..., series_transforms=...,
+    inherit_experiments=True,     # "<model>_<exper>" falls back to "<model>"
+)
+```
+`style_level="full"` already falls back from `model_experiment` to `model`, so the explicit inheritance loop may be redundant today. If it is, document that and delete the loop from the scaffold.
+
+### 13. Rule-based series transforms
+
+**Today:** Every project derives `series_transforms` with a loop of rules, e.g. `log_*` → percent deviation, rates → annualized differences.
+
+**Proposal:** `SeriesTransformRules([(re.compile("^log_"), SeriesTransform(diff=True, to_percent=True)), ...], explicit={...})`. It behaves like a mapping and resolves any variable name lazily. This also fixes the subtle bug where variables missing from `plot_vars`/`var_titles` at import time get no transform. `calibrate(default_transform=...)` already hints at this need.
+
+---
+
+## P3 — Conveniences and optional structure
+
+### 14. A generic runner (optional)
+
+**Today:** The scaffold's `main.py` and bank_capital's `main.py` share the same loop:
+1. `configure_model` → `create_model`;
+2. steady (seeded) → IRFs → per-experiment `configure_experiment` → solver or fit;
+3. explicit `--model-spec` handling and derived `linear_*` run types.
+
+**Proposal:** `equilibrium.runner.run(configs, run_type, *, create_model, configure_model, configure_experiment, fits=None, horizons=...)` plus `equilibrium.runner.cli(...)`, which adds the standard `--run-type/--main-model/--model-spec` arguments.
+
+**Trade-off:** `main.py` is the file users read and edit most, and its explicit loop is easy to customize (bank_capital's `fit_time_series` and `active_shocks` additions). I'd recommend this only if it stays a thin helper that projects can bypass, and keep the explicit loop in the scaffold until the API settles.
+
+### 15. Data alignment helper
+
+**Today:** bank_capital's `process_irf_data` / `load_observable_data` and the scaffold's `load_overlay_data` all slice a date-indexed DataFrame from a start date, normalize relative to a base date, and map data columns to model names.
+
+**Proposal:** `equilibrium.io.align_data(df, start, n_periods=None, base=None, columns_map=None, log_cols=())`. It returns a frame aligned to model period 0 and feeds both overlays (item 10) and `smooth_shocks` (item 9). pandas is already an optional dependency (`equilibrium[dataframe]`).
+
+### 16. Small block utilities
+
+- bank_capital's `partial_sum_block` (an AR(1) partial-sum helper) and the scaffold's `labor_supply_block` are candidates for `equilibrium.blocks`: generic, small, and repeatedly useful.
+- `model.get_agent_type()` (stripping digit suffixes from agent names) suggests `add_block(..., rename=...)` could accept a callable or a pattern for families of agents (`C0`, `C1` → type `C`).
+
+### 17. Model-label hygiene
+
+- Warn when `configure_model` receives a feature it doesn't handle. A typo currently produces a model identical to the base one under a new label. A package-side `ModSpec` could support `ModSpec(..., allowed=KNOWN_FEATURES)`, or the runner could compare features against what `configure_model` consumed.
+- A guard in `Model.solve_steady(calibrate=True)` that warns when a calibrated discount factor (or any parameter flagged with bounds) leaves its admissible range. The scaffold's first draft calibrated `bet = 1.002` without complaint.
+
+### 18. Scaffold maintenance
+
+- Add `tests/test_scaffold.py`'s end-to-end run to CI, so template drift against API changes is caught (`PointTarget` signatures in the old AGENTS.md were stale for months).
+- When items above land, remove the corresponding project-side code from the templates in the same PR, and update the generated `AGENTS.md`.
+
+---
+
+## Suggested order
+
+1. Items 1–4 (small, unblock scaffold cleanup).
+2. Items 5, 6, 12, 13 (spec/plot conveniences; small API surface).
+3. Item 7 (FitSpec/run_fit), then 8.
+4. Items 9 and 10 (largest reduction in project code; 9 depends on 5).
+5. Item 11, then 14–17 as needed.

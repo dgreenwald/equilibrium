@@ -15,7 +15,7 @@ into flags/params in ``specifications.py``.
 
 import argparse
 
-from equilibrium import RunItem
+from equilibrium import ModSpec, RunItem
 from equilibrium.solvers import deterministic, linear
 
 import constants as K
@@ -49,25 +49,29 @@ INIT_FROM = {
 # =============================================================================
 
 
-def build_configs(main_model: list[str]) -> dict:
-    """Return ``{run_type: {"runs": [...], "tasks": [...]}}``."""
+def build_configs(main_model) -> dict:
+    """Return ``{run_type: {"runs": [...], "tasks": [...]}}``.
+
+    Variants are written relative to the main model: ``main + "labor"``.
+    """
+    main = ModSpec.coerce(main_model)
     configs = {
         "steady": {
             "runs": [
-                RunItem(main_model),
+                RunItem(main),
                 # >>> example
-                RunItem(main_model + ["labor"]),
-                RunItem(main_model + ["high_delta"]),
+                RunItem(main + "labor"),
+                RunItem(main + "high_delta"),
                 # <<< example
             ],
             "tasks": ["steady"],
         },
         "irfs": {
             "runs": [
-                RunItem(main_model),
+                RunItem(main),
                 # >>> example
-                RunItem(main_model + ["labor"]),
-                RunItem(main_model + ["high_gam"]),
+                RunItem(main + "labor"),
+                RunItem(main + "high_gam"),
                 # <<< example
             ],
             "tasks": ["steady", "irfs"],
@@ -75,19 +79,19 @@ def build_configs(main_model: list[str]) -> dict:
         "deterministic": {
             "runs": [
                 # >>> example
-                RunItem(main_model, ["tfp_shock", "tfp_path", "delta_regime"]),
-                RunItem(main_model + ["labor"], ["tfp_shock"]),
+                RunItem(main, ["tfp_shock", "tfp_path", "delta_regime"]),
+                RunItem(main + "labor", ["tfp_shock"]),
                 # <<< example
-                # blank: RunItem(main_model, []),
+                # blank: RunItem(main, []),
             ],
             "tasks": ["steady", "deterministic"],
         },
         "fit_deterministic": {
             "runs": [
                 # >>> example
-                RunItem(main_model, ["tfp_fit"]),
+                RunItem(main, ["tfp_fit"]),
                 # <<< example
-                # blank: RunItem(main_model, []),
+                # blank: RunItem(main, []),
             ],
             "tasks": ["fit_deterministic"],
         },
@@ -215,8 +219,8 @@ def parse_args(argv=None):
 
 def main(argv=None) -> None:
     args = parse_args(argv)
-    main_model = list(args.main_model)
-    main_label = RunItem(main_model).label
+    main_model = ModSpec(args.main_model)
+    main_label = main_model.label
 
     if args.model_spec:
         runs = [
