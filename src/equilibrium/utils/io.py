@@ -171,6 +171,92 @@ def load_json(main_path: Path) -> Any:
     return json.loads(main_path.read_text(encoding="utf-8"))
 
 
+STEADY_STATE_SUFFIX = "_steady_state.json"
+STEADY_BACKUP_DIRNAME = "steady_backups"
+
+
+def _resolve_save_dir(save_dir: Optional[Path | str]) -> Path:
+    """Return ``save_dir`` as a Path, defaulting to ``settings.paths.save_dir``."""
+    if save_dir is None:
+        return Path(get_settings().paths.save_dir)
+    return Path(save_dir)
+
+
+def steady_state_path(label: str, save_dir: Optional[Path | str] = None) -> Path:
+    """Return the path of the cached steady state for ``label``.
+
+    This is the single definition of the steady-state file naming convention
+    (``<save_dir>/<label>_steady_state.json``). It does not create directories
+    or check that the file exists.
+
+    Parameters
+    ----------
+    label : str
+        Model label (``Model.label``) or regime steady-state label.
+    save_dir : Path | str | None, optional
+        Directory holding steady-state files. Defaults to
+        ``settings.paths.save_dir``.
+
+    Returns
+    -------
+    Path
+    """
+    return _resolve_save_dir(save_dir) / f"{label}{STEADY_STATE_SUFFIX}"
+
+
+def steady_state_backups(
+    label: str, save_dir: Optional[Path | str] = None
+) -> list[Path]:
+    """Return backup snapshots of the steady state for ``label``, oldest first.
+
+    Backups are written by ``solve_steady(save=True)`` to
+    ``<save_dir>/steady_backups/<label>_steady_state_<timestamp>_<hash>.json``.
+    """
+    backup_dir = _resolve_save_dir(save_dir) / STEADY_BACKUP_DIRNAME
+    stem = f"{label}_steady_state"
+    # Match the exact timestamp/hash suffix so that, e.g., label "a" does not
+    # pick up backups of a label "a_steady_state_x".
+    pattern = re.compile(re.escape(stem) + r"_\d{8}-\d{6}_[0-9a-f]+\.json")
+    return [p for p in _list_backups(backup_dir, stem) if pattern.fullmatch(p.name)]
+
+
+def has_steady_state(
+    label: str,
+    save_dir: Optional[Path | str] = None,
+    *,
+    include_backups: bool = False,
+) -> bool:
+    """Return True if a cached steady state exists for ``label``.
+
+    Use this to decide whether to solve a model, which cached solution to
+    seed a solve from, or whether a script's inputs are available. It only
+    checks for the file; it does not read or validate it.
+
+    Parameters
+    ----------
+    label : str
+        Model label.
+    save_dir : Path | str | None, optional
+        Directory holding steady-state files. Defaults to
+        ``settings.paths.save_dir``.
+    include_backups : bool, default False
+        Also return True when only backup snapshots exist (``solve_steady``
+        can start from those as well).
+
+    Returns
+    -------
+    bool
+
+    Examples
+    --------
+    >>> from equilibrium import has_steady_state
+    >>> seed = "baseline" if has_steady_state("baseline") else None
+    """
+    if steady_state_path(label, save_dir).is_file():
+        return True
+    return include_backups and bool(steady_state_backups(label, save_dir))
+
+
 def read_steady_value(
     label: str,
     variable: str,
@@ -226,15 +312,7 @@ def read_steady_value(
       models that reference its outputs).
     - This function does not trigger model solving; it only reads saved results.
     """
-    # Determine save directory
-    if save_dir is None:
-        settings = get_settings()
-        save_dir = settings.paths.save_dir
-    else:
-        save_dir = Path(save_dir)
-
-    # Construct file path
-    filepath = save_dir / f"{label}_steady_state.json"
+    filepath = steady_state_path(label, save_dir)
 
     # Try to read the file
     try:
@@ -298,13 +376,7 @@ def read_steady_values(
     - The source model must have been solved with `save=True` to create the JSON file.
     - This function does not trigger model solving; it only reads saved results.
     """
-    if save_dir is None:
-        settings = get_settings()
-        save_dir = settings.paths.save_dir
-    else:
-        save_dir = Path(save_dir)
-
-    filepath = save_dir / f"{label}_steady_state.json"
+    filepath = steady_state_path(label, save_dir)
 
     try:
         data = load_json(filepath)
@@ -341,17 +413,16 @@ def _resolve_regime_steady_label(
         regime_idx=regime_idx,
         regime_name=None,
     )
-    base_path = save_dir / f"{base}_steady_state.json"
-    if base_path.exists():
+    if steady_state_path(base, save_dir).exists():
         return base
 
-    matches = sorted(save_dir.glob(f"{base}__*_steady_state.json"))
+    matches = sorted(save_dir.glob(f"{base}__*{STEADY_STATE_SUFFIX}"))
     if len(matches) == 1:
-        return matches[0].name[: -len("_steady_state.json")]
+        return matches[0].name[: -len(STEADY_STATE_SUFFIX)]
     if len(matches) == 0:
         return base
 
-    candidates = [p.name[: -len("_steady_state.json")] for p in matches]
+    candidates = [p.name[: -len(STEADY_STATE_SUFFIX)] for p in matches]
     raise ValueError(
         "Multiple steady-state files match the requested regime. "
         "Pass `regime_name=` to disambiguate. "

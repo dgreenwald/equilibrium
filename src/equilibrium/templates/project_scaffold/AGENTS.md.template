@@ -85,7 +85,7 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 - `RUN_TYPE` and `MAIN_MODEL` defaults at the top; `build_configs(main_model)` returns the `CONFIGS` dict. Variants are written as `main + "feature"` (with `main = ModSpec(MAIN_MODEL)`), so switching the main model updates every profile.
 - `RunItem(features, experiments)` (from `equilibrium`) normalizes both into `ModSpec`s; `item.mod_spec.label` is the model label (`"baseline_labor"`).
 - `ModSpec` arithmetic returns new specs: `spec + "labor"`, `spec + ["a", "b"]`, `spec - "no_mtm"` (also `spec.plus(...)` / `spec.without(...)`). Queries: `"x" in spec`, `spec.has_any(...)`, `spec.has_all(...)`, `spec.only_one_of(...)` (raises if several are present). `ModSpec.coerce(x)` accepts a str, list or ModSpec. Specs compare and hash by their feature list.
-- `INIT_FROM` maps a model label to another label whose cached steady state seeds the solve. Unlisted variants fall back to `MAIN_MODEL`'s cached solution when they have none of their own.
+- `INIT_FROM` maps a model label to a list of labels whose cached steady states seed it when it has no cache of its own; `MAIN_MODEL` is always appended. These are passed to `create_model(..., fallback_labels=...)`, so `solve_steady` handles the seeding: own cache first, then fallbacks, then `steady_guess`. Each solve prints which source it started from.
 - `DEFAULT_EXPERIMENTS[run_type]` supplies experiments for `--model-spec` runs.
 - A failed steady-state solve raises immediately.
 
@@ -163,7 +163,7 @@ EQUILIBRIUM_LOGGING__ENABLED=true
 EQUILIBRIUM_LOGGING__LEVEL=INFO
 ```
 
-In code use `equilibrium.settings.get_settings().paths` (`save_dir`, `plot_dir`, `debug_dir`, `log_dir`); never hard-code output paths. Generated model code for debugging lands in `debug_dir`.
+Check for a cached steady state with `has_steady_state(label)` (or `mod.has_steady_state()`); `steady_state_path(label)` gives its file. In code use `equilibrium.settings.get_settings().paths` (`save_dir`, `plot_dir`, `debug_dir`, `log_dir`); never hard-code output paths. Generated model code for debugging lands in `debug_dir`.
 
 ## Conventions
 

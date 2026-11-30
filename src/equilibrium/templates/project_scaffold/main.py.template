@@ -36,11 +36,11 @@ RUN_TYPE = "steady"
 
 MAIN_MODEL = ["baseline"]
 
-# Seed a variant's steady-state solve from another model's cached solution.
-# Variants not listed fall back to MAIN_MODEL's solution when it exists.
+# When a model has no cached steady state yet, seed its solve from these models'
+# cached solutions (first one available wins). MAIN_MODEL is always tried last.
 INIT_FROM = {
     # >>> example
-    "baseline_labor_high_gam": "baseline_labor",
+    "baseline_labor_high_gam": ["baseline_labor"],
     # <<< example
 }
 
@@ -126,28 +126,18 @@ DEFAULT_EXPERIMENTS = {
 # =============================================================================
 
 
-def get_initial_guess_label(mod, main_label: str) -> str | None:
-    """Return a cached model label to seed ``mod``'s steady-state solve."""
-    if mod.label in INIT_FROM:
-        return INIT_FROM[mod.label]
-    if mod.label == main_label:
-        return None
-    if mod._steady_snapshot_path().exists():
-        return None  # own cached solution is the best guess
-    if mod._steady_snapshot_path(_from_label=main_label).exists():
-        return main_label
-    return None
+def fallback_labels(label: str, main_label: str) -> list[str]:
+    """Models whose cached steady states seed ``label`` when it has none."""
+    return [*INIT_FROM.get(label, []), main_label]
 
 
-def solve_steady(mod, main_label: str):
-    """Solve (and calibrate) the steady state, raising on failure."""
-    result = mod.solve_steady(
-        calibrate=True,
-        save=True,
-        load_initial_guess=True,
-        initial_guess_from_label=get_initial_guess_label(mod, main_label),
-        save_tex=True,
-    )
+def solve_steady(mod):
+    """Solve (and calibrate) the steady state, raising on failure.
+
+    The model's own cached solution is used first; ``fallback_labels`` passed
+    to ``create_model`` are tried only when it has none.
+    """
+    result = mod.solve_steady(calibrate=True, save=True, save_tex=True)
     if not result.success:
         raise RuntimeError(
             f"Steady-state solve failed for model {mod.label!r}: {result.message}"
@@ -161,11 +151,16 @@ def run(run_type: str, runs: list[RunItem], main_label: str) -> None:
 
     for item in runs:
         flags, params, mod_spec = configure_model(item.mod_spec)
-        mod = create_model(flags, params=params, label=mod_spec.label)
+        mod = create_model(
+            flags,
+            params=params,
+            label=mod_spec.label,
+            fallback_labels=fallback_labels(mod_spec.label, main_label),
+        )
         print(f"\n=== {run_type}: {mod.label} ===")
 
         if "steady" in tasks:
-            solve_steady(mod, main_label)
+            solve_steady(mod)
 
         if "irfs" in tasks:
             mod.linearize()

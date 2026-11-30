@@ -118,6 +118,11 @@ class Model:
             Pre-compiled function bundles to reuse across models.
         label : str, optional
             Identifier attached to this model. Defaults to "_default".
+        fallback_labels : list of str, optional
+            Labels of related models whose cached steady states seed
+            ``solve_steady`` when this model has no cache of its own (tried in
+            order, skipping labels without a cache). Their backups are also
+            tried if every other attempt fails. Copied by ``update_copy``.
         """
 
         self.core_var_types = ["u", "x", "z", "E", "params"]
@@ -731,6 +736,7 @@ class Model:
             inner_functions=inner_functions,
             shared_function_bundles=shared_function_bundles,
             label=self.label if label is None else label,
+            fallback_labels=self.fallback_labels,
         )
 
         # If we're copying a non-steady model with only param changes,
@@ -1325,7 +1331,9 @@ class Model:
                 init_vals=init_vals,
                 init_dict=self.init_dict,  # Use updated init_dict after loading
                 calibrate=False,
-                save=save,
+                # The parent saves the snapshot under its own label; saving here
+                # would write a duplicate "<label>_steady[_cal]_steady_state.json".
+                save=False,
                 backup_to_use=backup_to_use,
                 display=False,  # Don't display in sub-model; parent will display
                 verbose_iterations=verbose_iterations,
@@ -1617,20 +1625,46 @@ class Model:
             Float format for parameters only. Overrides ``tex_floatfmt`` for
             params.
         initial_guess_from_label : str | None, optional
-            If provided, load the initial guess for the steady state solve from
-            an alternative model's saved steady state file. The file will be
-            {initial_guess_from_label}_steady_state.json. This is useful when
-            the current model's saved steady state is corrupted or problematic.
-            If None (default), loads from this model's own label.
-            Raises FileNotFoundError if the alternative file does not exist.
+            If provided, the first attempt starts from this model's saved
+            steady state (``{initial_guess_from_label}_steady_state.json``),
+            before the model's own cache. Raises FileNotFoundError if that file
+            does not exist. To seed only when the model has no cache of its
+            own, use ``Model(fallback_labels=...)`` instead.
+
+        Notes
+        -----
+        Attempts stop at the first success, in this order:
+
+        1. ``initial_guess_from_label``, if given.
+        2. The model's own cached steady state (or ``backup_to_use``).
+        3. The cached steady state of each label in ``self.fallback_labels``
+           that has one, in order.
+        4. The model's own guesses (``steady_guess``), without a cache.
+        5. The model's own backups, then each fallback label's backups.
+
+        Steps 1-3 and 5 are skipped when ``load_initial_guess=False``. The
+        source that succeeded is stored in ``self.steady_guess_source`` and
+        printed when ``display=True``.
         """
 
         attempt_count = 0
+        # Each attempt starts from the model's own guesses; loading a cached
+        # solution overwrites self.init_dict, so restore it between attempts.
+        base_init_dict = (
+            dict(self.init_dict) if getattr(self, "init_dict", None) else None
+        )
 
-        def attempt(description: str, **kwargs) -> bool:
+        def attempt(
+            description: str,
+            *,
+            load: bool,
+            source: str | None = None,
+            backup: int | None = None,
+        ) -> bool:
             nonlocal attempt_count
-            if self.steady_flag:
-                logger.info("Attempting steady-state solve with %s...", description)
+            if base_init_dict is not None:
+                self.init_dict = dict(base_init_dict)
+            logger.info("Attempting steady-state solve (%s)...", description)
             use_verbose = verbose_iterations and attempt_count == 0
             attempt_count += 1
             success = self._solve_steady_attempt(
@@ -1642,32 +1676,72 @@ class Model:
                 tex_floatfmt=tex_floatfmt,
                 tex_floatfmt_vars=tex_floatfmt_vars,
                 tex_floatfmt_params=tex_floatfmt_params,
-                load_initial_guess=kwargs.get("load_initial_guess", load_initial_guess),
-                backup_to_use=kwargs.get("backup_to_use", backup_to_use),
+                load_initial_guess=load,
+                backup_to_use=backup,
                 verbose_iterations=use_verbose,
                 solver=solver,
-                initial_guess_from_label=initial_guess_from_label,
+                initial_guess_from_label=source,
             )
-            if self.steady_flag:
-                if success:
-                    logger.info("Steady-state solve succeeded.")
-                else:
-                    logger.warning("Steady-state solve failed.")
+            if success:
+                self.steady_guess_source = description
+                logger.info("Steady-state solve succeeded (%s).", description)
+            else:
+                logger.warning("Steady-state solve failed (%s).", description)
             return success
 
-        if attempt("load_initial_guess=True", load_initial_guess=True):
-            if self.res_steady.success and display:
+        def finish():
+            if getattr(self.res_steady, "success", False) and display:
+                if not self.steady_flag and attempt_count > 0:
+                    print(f"Steady state solved from: {self.steady_guess_source}")
                 self.print_steady()
             return self.res_steady
 
-        if attempt("load_initial_guess=False", load_initial_guess=False):
-            if self.res_steady.success and display:
-                self.print_steady()
-            return self.res_steady
+        self.steady_guess_source = None
 
+        # Steady-state sub-models do not load cached guesses (their parent passes
+        # init_dict), so cache-based sources only apply to full models.
+        use_cache = load_initial_guess and not self.steady_flag
+        fallback_labels = [
+            label
+            for label in dict.fromkeys(self.fallback_labels)
+            if label not in (self.label, initial_guess_from_label)
+        ]
+
+        # 1. An explicitly requested source (raises if it has no cache).
+        if load_initial_guess and initial_guess_from_label is not None:
+            if attempt(
+                f"cached steady state of '{initial_guess_from_label}'",
+                load=True,
+                source=initial_guess_from_label,
+                backup=backup_to_use,
+            ):
+                return finish()
+
+        # 2. The model's own cache, then 3. the first fallback labels with a cache.
+        if use_cache:
+            if backup_to_use is not None or self.has_steady_state():
+                description = (
+                    f"own backup #{backup_to_use}"
+                    if backup_to_use is not None
+                    else "own cached steady state"
+                )
+                if attempt(description, load=True, backup=backup_to_use):
+                    return finish()
+            for label in fallback_labels:
+                if self.has_steady_state(label) and attempt(
+                    f"cached steady state of fallback '{label}'",
+                    load=True,
+                    source=label,
+                ):
+                    return finish()
+
+        # 4. The model's own guesses (steady_guess / init_dict) from scratch.
+        if attempt("steady_guess", load=False):
+            return finish()
+
+        # 5. Backups: the model's own, then each fallback label's.
         def backup_attempts_for_label(label: str) -> bool:
-            stem = f"{label}_steady_state"
-            backups = io.list_steady_backups(self._steady_snapshot_path(), stem=stem)
+            backups = io.steady_state_backups(label)
             if not backups:
                 logger.info("No backups found for label '%s'.", label)
                 return False
@@ -1678,31 +1752,27 @@ class Model:
                 if max_backup_attempts is None
                 else min(max_backup_attempts, available)
             )
-
+            source = None if label == self.label else label
+            owner = "own" if source is None else f"'{label}'"
             for idx in range(limit):
                 if attempt(
-                    f"backup #{idx} for label '{label}'",
-                    load_initial_guess=True,
-                    backup_to_use=idx,
+                    f"{owner} backup #{idx}",
+                    load=True,
+                    source=source,
+                    backup=idx,
                 ):
                     return True
             return False
 
-        if backup_attempts_for_label(self.label):
-            if self.res_steady.success and display:
-                self.print_steady()
-            return self.res_steady
+        if load_initial_guess:
+            if backup_attempts_for_label(self.label):
+                return finish()
+            if not self.steady_flag:
+                for label in fallback_labels:
+                    if backup_attempts_for_label(label):
+                        return finish()
 
-        for alt_label in self.fallback_labels:
-            if backup_attempts_for_label(alt_label):
-                if self.res_steady.success and display:
-                    self.print_steady()
-                return self.res_steady
-
-        if self.res_steady.success and display:
-            self.print_steady()
-
-        return self.res_steady
+        return finish()
 
     def load_steady(
         self,
@@ -1896,17 +1966,39 @@ class Model:
         Returns
         -------
         Path
-            Path to the steady state JSON file.
+            Path to the steady state JSON file (not created or checked).
         """
-        settings = get_settings()
-        save_dir = settings.paths.save_dir
-        save_dir.mkdir(parents=True, exist_ok=True)
-
         label = _from_label if _from_label is not None else self.label
-        return save_dir / f"{label}_steady_state.json"
+        return io.steady_state_path(label)
+
+    def has_steady_state(
+        self, label: str | None = None, *, include_backups: bool = False
+    ) -> bool:
+        """Return True if a cached steady state exists for this model.
+
+        Parameters
+        ----------
+        label : str | None, optional
+            Check another model's label instead of ``self.label``.
+        include_backups : bool, default False
+            Also return True when only backup snapshots exist.
+
+        Returns
+        -------
+        bool
+
+        See Also
+        --------
+        equilibrium.has_steady_state : The same check without a model instance.
+        """
+        return io.has_steady_state(
+            self.label if label is None else label,
+            include_backups=include_backups,
+        )
 
     def _save_steady_snapshot(self):
         path = self._steady_snapshot_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
         steady = self.steady_dict
         if hasattr(steady, "_asdict"):
             items = steady._asdict().items()

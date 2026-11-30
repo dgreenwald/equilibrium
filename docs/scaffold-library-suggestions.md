@@ -28,21 +28,42 @@ Specs compare and hash by their ordered feature list, so `RunItem`s now compare 
 
 **Scaffold:** `coerce_modspec` removed from `specifications.py`; `main.py` writes variants as `main + "labor"`.
 
-### 2. Public "cached steady state exists" check
+### 2. Public "cached steady state exists" check — **done**
 
-**Today:** `main.py` (scaffold and bank_capital) calls the private `mod._steady_snapshot_path()` and `mod._steady_snapshot_path(_from_label=...)` to decide where to seed a solve.
+**Was:** `main.py` (scaffold and bank_capital) called the private `mod._steady_snapshot_path()` / `_steady_snapshot_path(_from_label=...)` to decide where to seed a solve. That private helper also created `save_dir` as a side effect, needed a `Model` instance, and the `<label>_steady_state.json` naming rule was written out in five places.
 
-**Proposal:** `Model.has_cached_steady(label: str | None = None, calibrated: bool | None = None) -> bool`.
+**Implemented:**
+```python
+from equilibrium import has_steady_state, steady_state_path
 
-### 3. Unify `INIT_FROM` with `Model(fallback_labels=...)`
+steady_state_path(label, save_dir=None) -> Path      # single definition of the file name; no side effects
+has_steady_state(label, save_dir=None, *, include_backups=False) -> bool
+mod.has_steady_state(label=None, *, include_backups=False)  # defaults to mod.label
+equilibrium.utils.io.steady_state_backups(label, save_dir=None) -> list[Path]
+```
+`Model._steady_snapshot_path`, `read_steady_value(s)` and the regime-label resolver now use `steady_state_path`; the save directory is created only when saving. There is one cache file per label (calibration only affects how loaded values are applied), so there is no `calibrated=` argument.
 
-**Today:** `Model.__init__` already accepts `fallback_labels`, and `solve_steady` tries those labels' cached solutions when its own fail. Separately, projects hand-roll `INIT_FROM` + `get_initial_guess_from_label()` and pass the result through `initial_guess_from_label`. The two mechanisms overlap and order differently: `fallback_labels` is tried only after the model's own cache fails, while `initial_guess_from_label` is used first.
+**Scaffold:** `get_initial_guess_label()` uses `mod.has_steady_state()` / `has_steady_state(main_label)`. It is still needed because `initial_guess_from_label` takes precedence over the model's own cache; see item 3.
 
-**Proposal:** Document one mechanism. Either:
-- make `solve_steady(initial_guess_from=["a", "b"])` accept an ordered list, used only when the model has no cache of its own; or
-- extend `fallback_labels` with a `prefer_fallback_when_uncached=True` behaviour.
+### 3. Unify `INIT_FROM` with `Model(fallback_labels=...)` — **done** (option B)
 
-Then the scaffold passes `fallback_labels=[INIT_FROM.get(label), main_label]` to `create_model` and deletes `get_initial_guess_label()`.
+**Was:** `initial_guess_from_label` always replaced the model's own cache. `fallback_labels` was only tried after every other attempt and was broken: for each fallback label it counted that label's backups but loaded the model's *own* backup files, and it never tried the fallback's main cache. It was not copied by `update_copy`.
+
+**Implemented:** `fallback_labels` is the default seeding mechanism. `solve_steady` tries, in order:
+1. `initial_guess_from_label`, if given (unchanged: explicit, and still raises `FileNotFoundError` if missing);
+2. the model's own cache;
+3. each fallback label that has a cache;
+4. `steady_guess` from scratch;
+5. own backups, then each fallback label's backups (now loading the right files).
+
+Also:
+- Each attempt starts from the model's own guesses. Previously the "from scratch" retry reused the guess loaded by the failed attempt.
+- `load_initial_guess=False` is respected. Previously the first attempt loaded the cache regardless.
+- `update_copy` copies `fallback_labels`.
+- The source that succeeded is stored in `mod.steady_guess_source` and printed when `display=True`.
+- The internal steady sub-model no longer saves its own duplicate `<label>_steady[_cal]_steady_state.json` snapshots.
+
+**Scaffold:** `INIT_FROM` maps labels to lists of fallbacks, and `MAIN_MODEL` is appended. They are passed to `create_model(..., fallback_labels=...)`. `get_initial_guess_label()` is gone.
 
 ### 4. `solve_steady(..., raise_on_failure=True)`
 

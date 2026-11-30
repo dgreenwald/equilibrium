@@ -52,6 +52,7 @@ from .solvers.results import (  # noqa: E402
 )
 from .utils.io import (  # noqa: E402
     build_regime_steady_label,
+    has_steady_state,
     load_deterministic_result,
     load_linear_sequence_result,
     load_model_irfs,
@@ -65,6 +66,7 @@ from .utils.io import (  # noqa: E402
     save_calibrated_params,
     save_calibrated_params_to_latex,
     save_steady_values_to_latex,
+    steady_state_path,
     write_latex_property_list,
 )
 
@@ -91,8 +93,10 @@ __all__: list[str] = [
     "save_results",
     "load_results",
     "build_regime_steady_label",
+    "has_steady_state",
     "read_steady_value",
     "read_steady_values",
+    "steady_state_path",
     "read_regime_steady_value",
     "read_regime_steady_values",
     "read_calibrated_param",
