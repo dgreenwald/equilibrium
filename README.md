@@ -18,6 +18,7 @@
 - **Results I/O**: Save and load model results in multiple formats (NPZ, JSON, CSV)
 - **Plotting utilities**: Built-in functions for visualizing IRFs and deterministic paths
 - **Centralized configuration**: Pydantic-based settings with environment variable support
+- **Sparse-grid approximation**: Tensor and Smolyak grids with NumPy fitting and stateless, differentiable JAX evaluation
 
 ## Installation
 
@@ -127,8 +128,7 @@ model.solve_steady(calibrate=False)
 model.linearize()
 
 # Compute impulse response functions
-model.compute_linear_irfs(Nt_irf=20)
-irfs = model.linear_mod.irf  # Access the computed IRFs
+irfs = model.compute_linear_irfs(Nt_irf=20, save_irfs=False)
 
 # Simulate the model
 simulation = model.simulate_linear(Nt=100)
@@ -170,6 +170,7 @@ The project uses a flat layout organized around run profiles:
 | `data_manager.py`, `data/` | Empirical data for plot overlays |
 | `Makefile` | One target per run type, plus `plots`, `all`, `check`, `local` |
 | `AGENTS.md`, `CLAUDE.md` | Workflow and conventions for AI agents and contributors |
+| `README.md`, `.env`, `.gitignore` | Project notes, `EQUILIBRIUM_*` settings, and ignore defaults |
 
 Run types are `steady`, `irfs`, `deterministic`, `linear_sequence`, `fit_deterministic` and `fit_linear_sequence`. The example model (RBC with optional endogenous labor) runs every one of them out of the box.
 
@@ -220,18 +221,26 @@ and financial frictions across projects.
 from equilibrium.model import Model, ModelBlock, model_block
 
 @model_block
-def production_block(mod: Model) -> ModelBlock:
-    mod.rules["intermediate"] += [
+def production_block(block: ModelBlock):
+    block.rules["intermediate"] += [
         ("y", "Z * (K ** alp)"),
         ("w", "(1 - alp) * y / L"),
     ]
-    return ModelBlock(mod)
 
 model = Model()
-model.add_block(production_block(model))
+model.add_block(production_block())
 ```
 
 ## Advanced Usage
+
+### Function Approximation
+
+`equilibrium.approx` provides tensor-product and Smolyak approximation with
+Chebyshev and hat bases. Setup and fitting use NumPy, while an explicit-
+coefficient Chebyshev evaluator supports JAX compilation, batching, and
+automatic differentiation. See the
+[function approximation guide](docs/function-approximation.md) for examples and
+current boundaries.
 
 ### Parameter Calibration
 
@@ -260,14 +269,14 @@ from equilibrium import calibrate, PointTarget, RegimeParam, ModelParam
 
 # Define calibration targets
 targets = [
-    PointTarget(var_name='K', target=6.0, regime=0),
-    PointTarget(var_name='Y', target=1.5, regime=0),
+    PointTarget(variable='K', time=20, value=6.0),
+    PointTarget(variable='Y', time=20, value=1.5),
 ]
 
 # Specify parameters to calibrate with typed inputs
 params_to_calibrate = [
-    RegimeParam(name='bet', regime=0, initial_guess=0.95),
-    ModelParam(name='delta', initial_guess=0.1),
+    RegimeParam(name='bet', regime=0, initial=0.95, bounds=(0.90, 0.99)),
+    ModelParam(name='delta', initial=0.1, bounds=(0.01, 0.20)),
 ]
 
 # Run calibration
@@ -275,13 +284,117 @@ result = calibrate(
     model=model,
     spec=det_spec,  # DetSpec defining regimes
     targets=targets,
-    params_to_calibrate=params_to_calibrate,
-    Nt=100,
+    calib_params=params_to_calibrate,
 )
 
 # Access calibrated values
-print(f"Calibrated beta: {result.calibrated_params['bet']}")
+print(f"Calibrated beta: {result.parameters['bet']}")
 ```
+
+Use `method="trf"` for bounded trust-region least squares, available in both
+`calibrate()` and `calibrate_custom()`:
+
+```python
+result = calibrate(
+    model=model,
+    spec=det_spec,
+    targets=targets,
+    calib_params=params_to_calibrate,  # Uses each parameter's bounds
+    method="trf",
+    tol=1e-8,
+    maxiter=200,
+)
+```
+
+For this method, `tol` controls cost, step, and gradient convergence, and
+`maxiter` limits function evaluations excluding numerical-Jacobian evaluations.
+Exactly identified problems must also meet the calibration residual tolerance.
+Over-identified problems minimize weighted squared errors.
+
+Both calibration APIs accept flat, backend-specific `optimizer_options`:
+
+```python
+# Multiple parameters with more target values than parameters
+result = calibrate(
+    model=model,
+    spec=det_spec,
+    targets=overidentified_targets,
+    calib_params=params_to_calibrate,
+    method="Nelder-Mead",
+    optimizer_options={"adaptive": True, "xatol": 1e-8, "maxiter": 500},
+)
+
+# Other examples of optimizer_options:
+trf_options = {"x_scale": "jac", "max_nfev": 500}
+newton_options = {
+    "max_backstep_iterations": 30,
+    "gradient_kwargs": existing_gradient_options,
+}
+```
+
+Options go into SciPy's `options` dictionary for `minimize`, `minimize_scalar`,
+and `root`. For `root_scalar`, `xtol`, `rtol`, and `maxiter` are direct arguments;
+remaining settings go into `options`. TRF and the custom Newton solver receive
+options as keyword arguments. Use each backend's native option names without
+nesting another `options` dictionary. Explicit settings override defaults derived
+from `tol` and `maxiter`; the final calibration residual check still uses `tol`.
+Options cannot replace the objective, initial values, method, bounds, or objective
+arguments. Caller dictionaries are not modified.
+
+The existing `gradient_kwargs` argument remains supported for Newton. Prefer
+`optimizer_options["gradient_kwargs"]`; if both are supplied, their entries are
+merged with the new form taking precedence. Extra `**solver_kwargs` continue to
+configure the model solution solver, independently of optimizer tuning.
+
+#### Initial Grid Search
+
+Both calibration APIs accept `grid_search` to choose a starting guess before
+optimization. For example, with `calib_params=[ModelParam("alpha", ...),
+ModelParam("beta", ...)]`:
+
+```python
+# Cartesian product: five endpoint-inclusive points per parameter.
+result = calibrate(..., method="trf", grid_search=5)
+
+# Cartesian product of counts and/or explicit axes.
+result = calibrate_custom(
+    ..., method="trf", grid_search={"alpha": 5, "beta": [0.94, 0.97, 0.99]}
+)
+
+# Exact candidates, without a Cartesian product; a 2D NumPy array also works.
+result = calibrate(
+    ..., method="trf", grid_search=[(0.30, 0.94), (0.35, 0.97), (0.40, 0.99)]
+)
+```
+
+Candidate columns follow **the supplied `calib_params` order**, even when model,
+regime, and shock parameters are mixed. Every row specifies every parameter;
+for one parameter use `[(0.3,), (0.5,)]`. Mapping keys use result parameter names,
+including qualified names such as `regime_tau_r1` and `shock_Z_til_r0_t0`.
+Omitted mapping parameters retain their initial guesses during the search and
+remain free during optimization. Counts must be at least two and require finite
+bounds; explicit values must be finite and within the effective bounds.
+
+The original guess (or saved guess with `initialize_from_saved=True`) is always
+an additional candidate. Duplicate candidates are evaluated once, and ties
+prefer the original guess, then the first best candidate. Failed or nonfinite
+evaluations are skipped; an entirely invalid search raises an error. Scores use
+unweighted squared residuals for root finding and exactly identified TRF, and
+weighted squared residuals for minimization and over-identified TRF. Custom
+robust losses do not change this initial score. Target transforms apply normally.
+
+Scalar searches require an explicit `method="trf"`, `"Nelder-Mead"`, or
+`"secant"` (one target only), since the default scalar solvers do not accept a
+starting guess. Optimization always follows the search. `grid_search=None`
+keeps existing behavior. Searches run sequentially; Cartesian candidate counts
+multiply across axes, so explicit candidate rows can reduce work substantially.
+
+`result.grid_search` contains `initial_params`, `best_params`, `best_score`,
+`evaluations`, and `failures`. Diagnostic arrays follow `result.parameters_array`
+order (model, regime, then shock parameters), while input rows follow caller
+order. Grid counts include the baseline and failures; `result.iterations`
+continues to describe only the optimizer. `progress_every` controls grid
+progress logging as well as optimizer logging.
 
 #### Saving and Loading Calibrated Parameters
 
@@ -328,7 +441,7 @@ spec = DetSpec()
 
 # Add regime 0 with baseline parameters and a shock
 spec.add_regime(0, preset_par_regime={"tau": 0.3})
-spec.add_shock(0, "z_tfp", per=0, val=0.01)  # TFP shock at period 0
+spec.add_shock(0, "z_tfp", shock_per=0, shock_val=0.01)
 
 # Add regime 1 with different parameters, starting at period 20
 spec.add_regime(1, preset_par_regime={"tau": 0.35}, time_regime=20)
@@ -398,8 +511,8 @@ The main class for defining and solving DSGE models.
 - `solve_steady(calibrate=False)`: Solves for steady-state values
 - `linearize()`: Linearizes model around steady state
 - `simulate_linear(Nt, s_init=None, shocks=None)`: Simulates linearized model
-- `compute_linear_irfs(Nt_irf)`: Computes impulse response functions (stored in `model.linear_mod.irf`)
-- `add_exog(var_name, pers=0.0, vol=0.0)`: Adds exogenous AR(1) process
+- `compute_linear_irfs(Nt_irf)`: Computes and returns impulse response functions; the full tensor is also stored in `model.linear_mod.irfs`
+- `add_exog(var, pers=None, vol=None)`: Adds an exogenous process and optionally sets its persistence and volatility parameters
 
 ## Performance Tips
 
@@ -473,8 +586,9 @@ pre-commit install
 pytest
 # Or run a specific test file
 pytest tests/test_deterministic.py
-# Or run directly with python
-python tests/test_deterministic.py
+# Lint and type-check the package
+ruff check src/equilibrium tests
+mypy src/equilibrium
 ```
 
 ### Pre-commit Hooks
