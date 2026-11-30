@@ -9,11 +9,13 @@ from .derivatives import (  # noqa: F401  (re-export)
     standardize_args,
     trace_args,
 )
+from .errors import SteadyStateError  # noqa: F401  (re-export)
 from .linear import LinearModel  # noqa: F401  (re-export)
 from .model import Model  # noqa: F401  (re-export)
 
 __all__ = [
     "Model",
+    "SteadyStateError",
     "BaseModelBlock",
     "ModelBlock",
     "model_block",

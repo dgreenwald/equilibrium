@@ -29,6 +29,7 @@ from ..utils.utilities import initialize_if_none
 from .blocks import BaseModelBlock, ModelBlock
 from .constants import RULE_KEYS, UNIQUE_RULE_KEYS
 from .derivatives import DerivativeResult, standardize_args
+from .errors import SteadyStateError, summarize_residuals
 
 if TYPE_CHECKING:
     from ..solvers.det_spec import DetSpec
@@ -1235,6 +1236,15 @@ class Model:
                             )
 
                 self.res_steady = res
+                # Variables whose equations produce each residual (x: transition,
+                # then u: optimality/calibration), for failure diagnostics.
+                try:
+                    res.residual_vars = list(self.var_lists["x"]) + list(
+                        self.var_lists["u"]
+                    )
+                    res.n_transition = self.N["x"]
+                except (AttributeError, TypeError):  # pragma: no cover
+                    pass
 
                 if self.res_steady.success:
                     # Handle splitting the result based on N["u"] and N["x"]
@@ -1334,6 +1344,8 @@ class Model:
                 # The parent saves the snapshot under its own label; saving here
                 # would write a duplicate "<label>_steady[_cal]_steady_state.json".
                 save=False,
+                # The parent retries other initial guesses and raises at the end.
+                raise_on_failure=False,
                 backup_to_use=backup_to_use,
                 display=False,  # Don't display in sub-model; parent will display
                 verbose_iterations=verbose_iterations,
@@ -1593,6 +1605,7 @@ class Model:
         verbose_iterations: bool = False,
         solver: str = "newton",
         initial_guess_from_label: str | None = None,
+        raise_on_failure: bool = True,
     ):
         """
         Solve for the steady state with retries using fallback initial guesses.
@@ -1630,6 +1643,22 @@ class Model:
             before the model's own cache. Raises FileNotFoundError if that file
             does not exist. To seed only when the model has no cache of its
             own, use ``Model(fallback_labels=...)`` instead.
+        raise_on_failure : bool, default True
+            If every attempt fails, raise ``SteadyStateError`` (a
+            ``RuntimeError``) naming the model, the guesses tried and the
+            largest residuals. Pass False to get the failed result back and
+            inspect ``self.res_steady``.
+
+        Returns
+        -------
+        result
+            The root-finder result of the successful attempt (``.success`` is
+            True), or of the last attempt when ``raise_on_failure=False``.
+
+        Raises
+        ------
+        SteadyStateError
+            If no attempt succeeds and ``raise_on_failure`` is True.
 
         Notes
         -----
@@ -1648,6 +1677,7 @@ class Model:
         """
 
         attempt_count = 0
+        attempts_tried: list[str] = []
         # Each attempt starts from the model's own guesses; loading a cached
         # solution overwrites self.init_dict, so restore it between attempts.
         base_init_dict = (
@@ -1664,9 +1694,11 @@ class Model:
             nonlocal attempt_count
             if base_init_dict is not None:
                 self.init_dict = dict(base_init_dict)
-            logger.info("Attempting steady-state solve (%s)...", description)
+            if not self.steady_flag:
+                logger.info("Attempting steady-state solve (%s)...", description)
             use_verbose = verbose_iterations and attempt_count == 0
             attempt_count += 1
+            attempts_tried.append(description)
             success = self._solve_steady_attempt(
                 init_vals=init_vals,
                 init_dict=init_dict,
@@ -1684,16 +1716,21 @@ class Model:
             )
             if success:
                 self.steady_guess_source = description
-                logger.info("Steady-state solve succeeded (%s).", description)
-            else:
-                logger.warning("Steady-state solve failed (%s).", description)
+            if not self.steady_flag:  # the parent model reports for sub-models
+                if success:
+                    logger.info("Steady-state solve succeeded (%s).", description)
+                else:
+                    logger.warning("Steady-state solve failed (%s).", description)
             return success
 
         def finish():
-            if getattr(self.res_steady, "success", False) and display:
+            success = getattr(self.res_steady, "success", False)
+            if success and display:
                 if not self.steady_flag and attempt_count > 0:
                     print(f"Steady state solved from: {self.steady_guess_source}")
                 self.print_steady()
+            if not success and raise_on_failure:
+                raise self._steady_state_error(attempts_tried)
             return self.res_steady
 
         self.steady_guess_source = None
@@ -1773,6 +1810,42 @@ class Model:
                         return finish()
 
         return finish()
+
+    def _steady_state_error(self, attempts) -> SteadyStateError:
+        """Build a ``SteadyStateError`` describing the last failed attempt."""
+        res = getattr(self, "res_steady", None)
+        residuals = None
+        if res is not None:
+            residuals = getattr(res, "fun", None)
+            if residuals is None:
+                residuals = getattr(res, "f_val", None)
+        names = None
+        residual_vars = getattr(res, "residual_vars", None)
+        if residual_vars is not None:
+            n_x = getattr(res, "n_transition", 0)
+            calibrated = set(self.rules.get("calibration", {}))
+            names = [
+                (
+                    f"{var} (transition)"
+                    if i < n_x
+                    else f"{var} ({'calibration' if var in calibrated else 'optimality'})"
+                )
+                for i, var in enumerate(residual_vars)
+            ]
+        norm, worst = summarize_residuals(residuals, names)
+        message = ""
+        if res is not None:
+            message = str(
+                getattr(res, "message", "") or getattr(res, "failure_cause", "")
+            )
+        return SteadyStateError(
+            self.label,
+            attempts=attempts,
+            message=message,
+            residual_norm=norm,
+            worst_residuals=worst,
+            result=res,
+        )
 
     def load_steady(
         self,

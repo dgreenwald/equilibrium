@@ -94,6 +94,7 @@ def test_steady_dict_on_failed_solve():
         save=False,
         load_initial_guess=False,
         display=False,
+        raise_on_failure=False,
     )
 
     # Whether solve succeeded or failed, steady_dict should be defined
@@ -116,6 +117,7 @@ def test_no_attribute_error_on_failed_solve():
             save=False,
             load_initial_guess=False,
             display=False,
+            raise_on_failure=False,
         )
         # Test passes if we get here without AttributeError
     except AttributeError as e:

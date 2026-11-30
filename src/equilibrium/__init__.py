@@ -21,7 +21,7 @@ from .estimation import (  # noqa: E402
     load_estimation,
 )
 from .io import load_results, resolve_output_path, save_results  # noqa: E402
-from .model import LinearModel, Model  # noqa: E402
+from .model import LinearModel, Model, SteadyStateError  # noqa: E402
 from .modspec import ModSpec  # noqa: E402
 from .plot.plot import (  # noqa: E402
     plot_deterministic_results,
@@ -79,6 +79,7 @@ __all__: list[str] = [
     "__version__",
     "Model",
     "LinearModel",
+    "SteadyStateError",
     "Prior",
     "RWMC",
     "EstimParam",

@@ -87,7 +87,7 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 - `ModSpec` arithmetic returns new specs: `spec + "labor"`, `spec + ["a", "b"]`, `spec - "no_mtm"` (also `spec.plus(...)` / `spec.without(...)`). Queries: `"x" in spec`, `spec.has_any(...)`, `spec.has_all(...)`, `spec.only_one_of(...)` (raises if several are present). `ModSpec.coerce(x)` accepts a str, list or ModSpec. Specs compare and hash by their feature list.
 - `INIT_FROM` maps a model label to a list of labels whose cached steady states seed it when it has no cache of its own; `MAIN_MODEL` is always appended. These are passed to `create_model(..., fallback_labels=...)`, so `solve_steady` handles the seeding: own cache first, then fallbacks, then `steady_guess`. Each solve prints which source it started from.
 - `DEFAULT_EXPERIMENTS[run_type]` supplies experiments for `--model-spec` runs.
-- A failed steady-state solve raises immediately.
+- A failed steady-state solve raises `SteadyStateError`, listing the initial guesses tried and the equations with the largest residuals (pass `raise_on_failure=False` to `solve_steady` to inspect `mod.res_steady` instead).
 
 ### `model.py`
 - `create_model(flags, params, steady_guess, label, **kwargs)`; `DEFAULT_FLAGS` holds every flag with its default.

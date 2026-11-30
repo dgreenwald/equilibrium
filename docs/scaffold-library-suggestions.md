@@ -65,11 +65,21 @@ Also:
 
 **Scaffold:** `INIT_FROM` maps labels to lists of fallbacks, and `MAIN_MODEL` is appended. They are passed to `create_model(..., fallback_labels=...)`. `get_initial_guess_label()` is gone.
 
-### 4. `solve_steady(..., raise_on_failure=True)`
+### 4. `solve_steady(raise_on_failure=True)` — **done** (default `True`)
 
-**Today:** Every runner checks `if not result.success: raise RuntimeError(...)`. In a batch run, a silently failed steady state then poisons IRFs, sequences and fits with a confusing downstream error.
+**Was:** Every runner checked `if not result.success: raise RuntimeError(...)`. Code that didn't check carried on with an empty or stale steady state and failed later with an unrelated error, or silently produced wrong results.
 
-**Proposal:** Add a keyword (default `False` for compatibility) that raises a `SteadyStateError` carrying the label, the residual norm and the worst residual equations.
+**Implemented:** `solve_steady(..., raise_on_failure=True)` raises `equilibrium.SteadyStateError` (a `RuntimeError`) once every attempt in the search order has failed. The error carries:
+- `label`;
+- `attempts` (the initial guesses tried);
+- the solver `message`;
+- `residual_norm`;
+- `worst_residuals`, labeled like `"bet (calibration)"`, `"log_K (transition)"` or `"I (optimality)"`;
+- the raw `result`.
+
+`raise_on_failure=False` restores the old behavior. Internal steady sub-models never raise, so retries still happen. `calibrate()` / `estimate()` turn the exception into their existing penalties.
+
+**Scaffold:** the `solve_steady()` wrapper in `main.py` is gone; it calls `mod.solve_steady(...)` directly.
 
 ### 5. `DetSpec` from a matrix of innovations
 
