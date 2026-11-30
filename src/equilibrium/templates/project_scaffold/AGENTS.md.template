@@ -106,7 +106,8 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 ### `specifications.py`
 - `configure_model(features)` turns model feature labels into flag/param overrides. **Every model feature used in `main.py` must be handled here** (unknown features are silently ignored, so typos produce a model identical to the base one under a new label).
 - `configure_experiment(features, mod_spec=, mod=)` builds a `DetSpec` and raises `ValueError` for unknown experiments. `SHOCK_SIZES` holds default shock magnitudes.
-- `DetSpec` patterns: `add_shock(regime, shock, period, value)`; `add_regime(r, preset_par_regime={...}, time_regime=t)` for (announced) parameter changes at `t`; one regime per period for a sequence of unanticipated shocks.
+- `DetSpec` patterns: `add_shock(regime, shock, period, value)`; `add_regime(r, preset_par_regime={...}, time_regime=t)` for a parameter change at `t`; `DetSpec.from_innovations(innovations, anticipated=False)` for a path of shocks (array, DataFrame or `{shock: series}`; row `t` hits at time `t`).
+- **Information timing:** each regime is solved only when it is reached, so regime changes (parameter changes and per-period regimes) are *surprises*. Shocks at `period > 0` within one regime are *anticipated* by `deterministic.solve_sequence`, but `linear.solve_sequence_linear` treats them as surprises and warns.
 
 ### `fit_specifications.py` / `fit_manager.py`
 - `FIT_SPECS[name]` is data: `experiment`, `Nt_by_solver`, `free_params` (`ModelParam`), `shock_params` (`ShockParam`), `point_targets` (`PointTarget(variable, time, value)`), `calibration_options`.

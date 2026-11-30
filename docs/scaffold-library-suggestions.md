@@ -81,22 +81,30 @@ Also:
 
 **Scaffold:** the `solve_steady()` wrapper in `main.py` is gone; it calls `mod.solve_steady(...)` directly.
 
-### 5. `DetSpec` from a matrix of innovations
+### 5. `DetSpec` from a matrix of innovations — **done**
 
-**Today:** The scaffold's `tfp_path` experiment and bank_capital's `_build_det_spec_from_fit_time_series` and gradual-shock branches all loop `add_regime(t, time_regime=t)` + `add_shock(t, ...)` to feed in a sequence of unanticipated shocks. Each also carries its own tolerance filter and a per-period preset-parameter path (`afs_shifter`).
+**Was:** The scaffold's `tfp_path` experiment and bank_capital's `_build_det_spec_from_fit_time_series` and gradual-shock branches each looped `add_regime(t, time_regime=t)` + `add_shock(t, ...)`, with their own tolerance filters and per-period preset parameters.
 
-**Proposal:**
+**Implemented:**
 ```python
 DetSpec.from_innovations(
-    innovations,               # (T, n_shocks) array or DataFrame
-    shock_names,               # columns, if array
-    *, label=None, tol=0.0,
-    preset_par_paths=None,     # {param: length-T array} -> per-regime presets
-    anticipated=False,         # True -> single regime, all shocks at once (news)
-    start_regime=0,
+    innovations,            # (T, n) array + shock_names, DataFrame, or {shock: series}
+    shock_names=None,
+    *, anticipated=False,   # True: one regime, shocks at periods t (news; nonlinear solver only)
+    start=0,                # row t hits at time start + t (path index start + t + 1)
+    tol=0.0,                # drop |value| <= tol
+    preset_par_paths=None,  # {param: length-T path}; unanticipated changes
+    skip_empty=True,        # no new regime for periods with no news
+    **kwargs,               # label, Nt, preset_par_init, z_init, ux_init
 )
 ```
-`anticipated=True` covers the perfect-foresight alternative with one regime whose shocks hit at periods `0..T-1`. Projects then switch between the two interpretations with a flag instead of separate code paths.
+Tests check that the resulting paths match the hand-written regime loop for both solvers. They also check that skipping empty periods leaves linear paths identical and nonlinear paths equal within 1e-6.
+
+**Found along the way:**
+- **The linear solver ignores anticipation.** `solve_sequence_linear` computes controls from the linear policy rule, so shocks at `period > 0` within a regime act as surprises when they hit, while `deterministic.solve_sequence` anticipates them. It now warns. Item 19 below proposes supporting news shocks properly.
+- **Regime changes are always unanticipated,** because each regime is solved only when it is reached. The scaffold's `delta_regime` comment wrongly said "announced at t=0"; it is fixed, and the template `AGENTS.md` now explains the information timing. Item 20 below covers announced changes.
+
+**Scaffold:** `tfp_path` uses `from_innovations`; adding the `news` feature makes it anticipated.
 
 ### 6. Remove the `t=0` timing pitfall
 
@@ -274,10 +282,22 @@ plot_spec = PlotSpec.from_style_table(
 
 ---
 
+### 19. News shocks in the linear sequence solver
+
+**Today:** `linear.solve_sequence_linear` builds each regime's path from the policy rule `u = G_x x + G_z z`, which ignores known future shocks. A `DetSpec` with shocks at `period > 0` therefore means "news" to the nonlinear solver but "surprise" to the linear one. The linear solver now warns.
+
+**Proposal:** Add the anticipated-shock term to the linear solution. With the model in state-space form this is the standard forward sum over expected future innovations, computed once per regime from the existing linearization matrices. Linear and nonlinear sequences would then agree for small news shocks, and `calibrate(solver="linear_sequence")` could fit anticipated paths.
+
+### 20. Announced (anticipated) regime changes
+
+**Today:** Each regime is solved only when it is reached, so a parameter change at `time_regime=t` is a surprise at `t`. There is no way to say "announced at 0, effective at 20". The scaffold's comment claimed otherwise and has been corrected.
+
+**Proposal:** `add_regime(..., announced_at=0)`, or a `DetSpec(anticipated_regimes=True)` mode. The nonlinear solver would solve one path with time-varying parameters from the announcement date. That needs parameter paths in the deterministic solver, rather than one parameter set per regime.
+
 ## Suggested order
 
 1. Items 1–4 (small, unblock scaffold cleanup).
 2. Items 5, 6, 12, 13 (spec/plot conveniences; small API surface).
 3. Item 7 (FitSpec/run_fit), then 8.
-4. Items 9 and 10 (largest reduction in project code; 9 depends on 5).
+4. Items 9 and 10 (largest reduction in project code).
 5. Item 11, then 14–17 as needed.

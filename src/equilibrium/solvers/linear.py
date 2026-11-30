@@ -8,6 +8,7 @@ the linearized model dynamics.
 """
 
 import logging
+import warnings
 from pathlib import Path
 from typing import Optional, Sequence, Union
 
@@ -147,6 +148,24 @@ def solve_sequence_linear(
 
     # Optionally work on a copy so callers can reuse the original model without mutation.
     # update_copy preserves shared JAX bundles to avoid recompilation.
+    anticipated = [
+        (regime, var, per)
+        for regime, regime_shocks in enumerate(det_spec.shocks)
+        for var, per, _ in regime_shocks
+        if per > 0
+    ]
+    if anticipated:
+        warnings.warn(
+            "solve_sequence_linear does not model anticipated shocks: shocks with "
+            "period > 0 within a regime act as surprises when they hit, because "
+            "controls follow the linear policy rule. Use deterministic."
+            "solve_sequence for news shocks, or give each period its own regime "
+            "(DetSpec.from_innovations(..., anticipated=False)). "
+            f"Shocks with period > 0 (regime, var, period): {anticipated[:5]}",
+            UserWarning,
+            stacklevel=2,
+        )
+
     base_mod = mod.update_copy() if copy_model else mod
 
     # Ensure the baseline model's steady state is solved and linearized

@@ -109,16 +109,21 @@ def configure_experiment(
         det_spec.add_shock(0, "log_tv_bet", 0, scale * sizes["log_tv_bet"])
 
     elif "tfp_path" in exper:
-        # A sequence of innovations, one regime per period. Each regime is
-        # unanticipated at the time of the previous one (the pattern used to
-        # feed in an observed shock series).
+        # A sequence of innovations; row t hits at time t. By default each one
+        # is a surprise when it arrives (the pattern for replaying an observed
+        # or filtered shock series). With the "news" feature the whole path is
+        # known at t=0 -- only the nonlinear deterministic solver models that.
         path = [0.004, 0.003, 0.002, 0.001]
-        for t, val in enumerate(path):
-            det_spec.add_regime(t, time_regime=t)
-            det_spec.add_shock(t, "log_Z_til", 0, scale * val)
+        det_spec = DetSpec.from_innovations(
+            {"log_Z_til": [scale * val for val in path]},
+            anticipated="news" in exper,
+            label=exper.label,
+            **kwargs,
+        )
 
     elif "delta_regime" in exper:
-        # Parameter change announced at t=0, taking effect at t=20.
+        # Unanticipated parameter change: delta rises at t=20 and agents learn
+        # it then (each regime is solved only when it is reached).
         det_spec.add_regime(0)
         det_spec.add_regime(1, preset_par_regime={"delta": 0.035}, time_regime=20)
 

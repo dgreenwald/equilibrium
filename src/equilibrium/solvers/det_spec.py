@@ -10,6 +10,7 @@ parameter regimes and shocks, to be used with equilibrium's deterministic solver
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -42,6 +43,54 @@ def _pad_list(
     while len(lst) < target_length:
         lst.append(default_factory())
     return lst
+
+
+def _innovation_matrix(
+    innovations, shock_names: Optional[Sequence[str]]
+) -> Tuple[np.ndarray, List[str]]:
+    """Normalize innovations to a (T, n_shocks) float array plus shock names."""
+    if isinstance(innovations, Mapping):
+        if shock_names is not None:
+            raise ValueError("Do not pass shock_names with a mapping of innovations.")
+        names = [str(name) for name in innovations]
+        columns = [np.asarray(innovations[name], dtype=float) for name in names]
+        if any(col.ndim != 1 for col in columns):
+            raise ValueError("Each innovation series must be one-dimensional.")
+        lengths = {col.shape[0] for col in columns}
+        if len(lengths) > 1:
+            raise ValueError(
+                f"Innovation series have different lengths: {sorted(lengths)}."
+            )
+        values = np.column_stack(columns) if columns else np.zeros((0, 0), dtype=float)
+    elif hasattr(innovations, "columns") and hasattr(innovations, "to_numpy"):
+        # pandas DataFrame (duck-typed so pandas stays optional)
+        names = [str(name) for name in innovations.columns]
+        if shock_names is not None:
+            names = list(shock_names)
+        values = np.asarray(innovations.to_numpy(), dtype=float)
+    else:
+        if shock_names is None:
+            raise ValueError("shock_names is required when innovations is an array.")
+        values = np.asarray(innovations, dtype=float)
+        if values.ndim == 1:
+            values = values[:, np.newaxis]
+        names = list(shock_names)
+
+    if values.ndim != 2:
+        raise ValueError(
+            f"innovations must be two-dimensional (T, n_shocks); got shape "
+            f"{values.shape}."
+        )
+    if values.shape[1] != len(names):
+        raise ValueError(
+            f"innovations has {values.shape[1]} columns but {len(names)} shock "
+            f"names were given: {names}."
+        )
+    if len(set(names)) != len(names):
+        raise ValueError(f"Duplicate shock names: {names}.")
+    if not np.all(np.isfinite(values)):
+        raise ValueError("innovations contain non-finite values.")
+    return values, names
 
 
 @dataclass
@@ -170,6 +219,158 @@ class DetSpec:
 
         # Normalize internal lengths
         self.update_n_regimes(self.n_regimes)
+
+    @classmethod
+    def from_innovations(
+        cls,
+        innovations,
+        shock_names: Optional[Sequence[str]] = None,
+        *,
+        anticipated: bool = False,
+        start: int = 0,
+        tol: float = 0.0,
+        preset_par_paths: Optional[Dict[str, Sequence[float]]] = None,
+        skip_empty: bool = True,
+        **kwargs,
+    ) -> "DetSpec":
+        """
+        Build a spec that feeds in a sequence of shock innovations.
+
+        Row ``t`` of ``innovations`` hits at time ``start + t``, i.e. at
+        index ``start + t + 1`` of solved paths (index 0 is the initial
+        state). This is the timing of ``add_shock(regime, var, per, val)``.
+
+        Parameters
+        ----------
+        innovations : array-like, DataFrame, or mapping
+            Innovations with one row per period and one column per shock:
+            a ``(T, n_shocks)`` array (with ``shock_names``), a pandas
+            DataFrame (columns are shock names; the index is ignored), or a
+            mapping ``{shock_name: length-T series}``.
+        shock_names : sequence of str, optional
+            Exogenous variable names for the columns of an array. For a
+            DataFrame, overrides its column names.
+        anticipated : bool, default False
+            If False, each period's innovations are a surprise: period ``t``
+            gets its own regime starting at time ``start + t`` (the usual way
+            to replay a filtered or observed shock series). If True, the whole
+            path is known at time 0: a single regime with all shocks at their
+            periods (perfect foresight / news shocks). Only
+            ``deterministic.solve_sequence`` uses this foresight;
+            ``linear.solve_sequence_linear`` follows the linear policy rule,
+            treats each shock as a surprise when it hits, and warns.
+        start : int, default 0
+            Time at which the first row hits.
+        tol : float, default 0.0
+            Innovations with ``abs(value) <= tol`` are dropped.
+        preset_par_paths : dict of {str: sequence of float}, optional
+            Per-period parameter values, e.g. ``{"afs_shifter": path}``, each
+            of length ``T``. Period ``t``'s values apply from time
+            ``start + t`` onward (until the next change), and like regime
+            changes they are unanticipated. Not available with
+            ``anticipated=True``.
+        skip_empty : bool, default True
+            In the unanticipated case, do not start a new regime for periods
+            with no innovations and unchanged parameters. Re-solving from the
+            current state with no new information leaves linear paths
+            unchanged and nonlinear paths unchanged up to solver tolerance
+            (the horizon simply ends ``Nt`` periods after the last regime
+            start); it only saves solves.
+        **kwargs
+            Passed to ``DetSpec`` (e.g. ``label``, ``Nt``, ``preset_par_init``,
+            ``z_init``, ``ux_init``).
+
+        Returns
+        -------
+        DetSpec
+
+        Raises
+        ------
+        ValueError
+            On inconsistent shapes, duplicate or missing shock names,
+            non-finite values, ``start < 0``, or ``preset_par_paths`` combined
+            with ``anticipated=True``.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> eps = np.array([[0.01, 0.0], [0.005, -0.002]])
+        >>> spec = DetSpec.from_innovations(eps, ["log_Z_til", "log_tv_bet"])
+        >>> spec.n_regimes, spec.time_list
+        (2, [1])
+        >>> spec.shocks[1]
+        [('log_Z_til', 0, 0.005), ('log_tv_bet', 0, -0.002)]
+        >>> news = DetSpec.from_innovations(
+        ...     {"log_Z_til": [0.0, 0.0, 0.01]}, anticipated=True
+        ... )
+        >>> news.n_regimes, news.shocks[0]
+        (1, [('log_Z_til', 2, 0.01)])
+        """
+        values, names = _innovation_matrix(innovations, shock_names)
+        n_periods = values.shape[0]
+        start = int(start)
+        if start < 0:
+            raise ValueError(f"start must be non-negative, got {start}.")
+
+        par_paths: Dict[str, np.ndarray] = {}
+        for name, path in (preset_par_paths or {}).items():
+            arr = np.asarray(path, dtype=float).ravel()
+            if arr.shape[0] != n_periods:
+                raise ValueError(
+                    f"preset_par_paths[{name!r}] has length {arr.shape[0]}; "
+                    f"innovations have {n_periods} periods."
+                )
+            par_paths[name] = arr
+        if par_paths and anticipated:
+            raise ValueError(
+                "preset_par_paths cannot be combined with anticipated=True: "
+                "parameters are constant within a regime, so a parameter path "
+                "is always a sequence of unanticipated regime changes."
+            )
+
+        def shocks_at(t: int, per: int) -> List[Tuple[str, int, float]]:
+            return [
+                (name, per, float(val))
+                for name, val in zip(names, values[t])
+                if abs(val) > tol
+            ]
+
+        spec = cls(**kwargs)
+
+        if anticipated:
+            regime_shocks = []
+            for t in range(n_periods):
+                regime_shocks.extend(shocks_at(t, start + t))
+            spec.add_regime(0, shocks_regime=regime_shocks)
+            return spec
+
+        # Unanticipated: regime 0 covers times before `start` (if any); each
+        # period with news then starts a new regime at time start + t.
+        regime = 0
+        spec.add_regime(0)
+        previous_par: Dict[str, float] = {}
+        first = True
+        for t in range(n_periods):
+            par_t = {name: float(path[t]) for name, path in par_paths.items()}
+            shocks_t = shocks_at(t, 0)
+            changed = par_t != previous_par
+            if skip_empty and not shocks_t and not changed and not first:
+                continue
+            if first and start == 0:
+                # The first period starts at time 0: use regime 0 itself.
+                spec.add_regime(0, preset_par_regime=par_t, shocks_regime=shocks_t)
+            else:
+                regime += 1
+                spec.add_regime(
+                    regime,
+                    preset_par_regime=par_t,
+                    shocks_regime=shocks_t,
+                    time_regime=start + t,
+                )
+            previous_par = par_t
+            first = False
+
+        return spec
 
     # ------------------------------------------------------------------
     # Core invariants

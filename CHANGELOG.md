@@ -11,12 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ModSpec` arithmetic and queries**: `spec + "feature"` / `spec - "feature"` (also `spec.plus(...)` / `spec.without(...)`), `["a"] + spec`, `ModSpec.coerce()`, `has_any()`, `has_all()` and `only_one_of()`. Specs compare and hash by their feature list.
 - **Steady-state cache helpers**: `has_steady_state(label)`, `steady_state_path(label)` and `Model.has_steady_state()`, which check for a cached steady state without a model instance or private API.
 - **`SteadyStateError`**: raised by `solve_steady()` when every attempt fails. It reports the model label, the initial guesses tried, and the equations with the largest residuals. It subclasses `RuntimeError`.
+- **`DetSpec.from_innovations()`**: builds a spec from a path of shock innovations (array, DataFrame, or `{shock: series}`). Each period is a surprise by default; `anticipated=True` makes the path known at time 0. It also supports per-period parameter paths, a start offset, a tolerance, and skipping periods with no news.
 - **Steady-state guess source**: `Model.steady_guess_source` records which initial guess produced the solution and is printed with the steady state.
 
 ### Changed
 - **`solve_steady()` raises on failure by default** (`raise_on_failure=True`). Pass `raise_on_failure=False` to get the failed result back. `calibrate()` and `estimate()` already turn exceptions into penalties, so failed candidate solves are now penalized directly instead of continuing with stale steady-state values.
 - **Steady-state seeding**: `Model(fallback_labels=[...])` now seeds a solve from related models' cached steady states when the model has no cache of its own (own cache → fallbacks → `steady_guess` → backups). `initial_guess_from_label` still takes precedence and still raises if missing. `update_copy()` preserves `fallback_labels`.
 - **Project scaffold**: `equilibrium init` creates a single consolidated layout (run profiles, specifications, fits, numbered plots, data overlays, Makefile, `AGENTS.md`) with a working RBC example. It adds `--blank` and `--force` options, and the second scaffold layout was removed.
+
+- `linear.solve_sequence_linear()` now warns when a regime contains shocks at `period > 0`. The linear solver treats them as surprises when they hit, while `deterministic.solve_sequence()` anticipates them.
 
 ### Fixed
 - Retries from `fallback_labels` backups loaded the model's own backups instead of the fallback label's files, and never tried the fallback's main cache.
