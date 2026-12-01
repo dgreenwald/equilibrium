@@ -207,24 +207,23 @@ mod.with_active_shocks(shocks)   # copy with other VOL_* = 0, re-solved like mod
 
 **Scaffold:** not added. The scaffold doesn't need to cover every package feature.
 
-### 10. Plot specifications and overlays
+### 10. Plot specifications and overlays — **done**
 
-**Today:** bank_capital's `plot_utils.py` and `plot_deterministic.py` (≈900 lines combined) and the scaffold's `plot_utils.py` reimplement several pieces:
-- **`PlotItem`:** a result-label list plus solver kind, horizon, deviation options, legend exclusions and layout, with a `solution_kind -> result_kind` map. That map exists only because the names differ: the nonlinear solver is `deterministic`, but its saved kind is `sequence`.
-- **Per-figure style overrides:** bank_capital resorts to `if plot_no == 44:` blocks.
-- **`build_overlay_series_transforms`:** copies each `SeriesTransform` and turns off `diff` for data that is already in deviations.
-- **`resolve_deterministic_include_list`:** swaps a variable depending on whether data is overlaid.
-- **`load_overlay_data`:** turns a DataFrame aligned to a start date into a `{var: array}` overlay.
+**Was:** bank_capital's `plot_utils.py` and `plot_deterministic.py` (≈900 lines) and the scaffold's `plot_utils.py` reimplemented several pieces: `FigureSpec` with a `solver -> result_kind` map, per-figure style special cases, overlay transform copies with `diff` turned off, include-list swaps for differently named data, and a DataFrame-to-overlay loader. The overlay series was also missing from the legend.
 
-**Proposal:**
-- A public `equilibrium.plot.ResultPlot` (the scaffold's `PlotItem`, generalized) with `.render(plot_spec=..., overlay=...)`. Include `style_overrides`, `deviation_from`, and a `solver=` argument that accepts solver names (`"deterministic"`, `"linear_sequence"`) as well as result kinds.
-- Make `result_kind` accept `"deterministic"` as an alias for `"sequence"`. Or, better, rename the saved kind so that solver names and result kinds match.
-- `plot_deterministic_results(overlay_data=<DataFrame>, overlay_start="2021-01-01")`: accept a date-indexed DataFrame directly, aligning `overlay_start` with period 0.
-- `overlay_series_transforms="no_diff"` (or `SeriesTransform.replace(diff=False)`, given that it is a dataclass) instead of a hand-built copy.
-- Allow `include_list` entries like `{"model": "log_loans_new", "data": "log_loans_new_to_y"}`, or a `variable_aliases` mapping, for variables whose name differs between model and data.
-- The overlay series ("Data") does not appear in the legend in the current output (seen while testing the scaffold). This looks like a plotting bug.
+**Implemented:**
+- **Naming.** `PlotSpec` is renamed `PlotStyleSpec` (shared styling), and `PlotSpec` remains as an alias. The new figure-set class is `FigureSpec`, and the scaffold's dict is now `FIGURE_SPECS`.
+- **`equilibrium.plot.FigureSpec`** says what to plot, while styling comes from a `PlotStyleSpec`. Fields: `result_labels`, `solver`, `name`, `include_list`, `T_max`, `overlay`, `overlay_date_zero`, `deviation_from`, `style_overrides`, `plot_kwargs`.
+  - `solver` accepts `"deterministic"`, `"linear_sequence"` or `"path"` (a single saved `DeterministicResult`, e.g. smoothed shocks) and is mapped to the existing `result_kind`. `result_kind` and the saved file layout are unchanged, because `"deterministic"` already meant single saved paths.
+  - `fig.render(style=..., include_list=..., T_max=..., overlay_data=df, overlay_aliases=..., overlay_series_transforms=...)` loads the results and plots them, merging `style_overrides` into a copy of the shared `PlotStyleSpec`.
+- **`plot_deterministic_results` / `prepare_deterministic_paths`** gained three overlay options:
+  - `overlay_data` can be a date-indexed DataFrame, with `overlay_date_zero` naming the data row aligned with path row 0, the pre-shock state. It must match exactly one row.
+  - `overlay_aliases={model_var: data_column}` works for DataFrame and dict overlays.
+  - `overlay_series_transforms="no_diff"` reuses the model transforms with differencing turned off, for data already in deviations.
+  - `resolve_overlay_data` is the public helper behind these.
+- **Legend bug fixed.** A line is labelled only if its group has a title, and project title tables never list the overlay. The overlay now gets its `overlay_name` unless the caller titles it, and `legend_exclude` still hides it.
 
-**Scaffold impact:** Remove `plot_utils.py`; `plot_deterministic.py` shrinks to the `PLOT_SPECS` dict and a loop.
+**Scaffold:** `plot_utils.py` and `data_manager.load_overlay_data` are removed. `plot_deterministic.py` is `FIGURE_SPECS` of `FigureSpec`s plus a loop that calls `fig.render(style=K.plot_style, ...)`. `constants.plot_spec` is now `constants.plot_style`.
 
 ### 11. LaTeX export of results
 
@@ -245,7 +244,7 @@ mod.with_active_shocks(shocks)   # copy with other VOL_* = 0, re-solved like mod
 
 **Proposal:**
 ```python
-plot_spec = PlotSpec.from_style_table(
+plot_style = PlotStyleSpec.from_style_table(
     STYLE_TABLE, var_titles=..., series_transforms=...,
     inherit_experiments=True,     # "<model>_<exper>" falls back to "<model>"
 )

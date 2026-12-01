@@ -82,8 +82,14 @@ class HarmonizedScalarFormatter(ScalarFormatter):
 
 
 @dataclass(frozen=True)
-class PlotSpec:
-    """Container for commonly reused plot styling options."""
+class PlotStyleSpec:
+    """
+    Shared plot styling: titles, colors, line styles, transforms, ...
+
+    One instance is typically shared by every figure of a project; a
+    ``FigureSpec`` says what a given figure plots. ``PlotSpec`` is an alias
+    kept for backward compatibility.
+    """
 
     var_titles: Optional[Dict[str, str]] = None
     group_colors: Optional[Dict[str, str]] = None
@@ -134,6 +140,10 @@ class PlotSpec:
         if self.plot_kwargs:
             kwargs.update(self.plot_kwargs)
         return kwargs
+
+
+# Backward-compatible name.
+PlotSpec = PlotStyleSpec
 
 
 def _normalize_panel_line_specs(
@@ -831,7 +841,7 @@ def _build_overlay_plot_spec(
     overlay_style: Optional[str],
     overlay_color: Optional[str],
     overlay_kwargs: Optional[Dict[str, Any]],
-    overlay_spec: Optional[PlotSpec],
+    overlay_spec: Optional[PlotStyleSpec],
 ) -> Dict[str, Any]:
     """
     Build plot styling specifications for overlay data.
@@ -848,8 +858,8 @@ def _build_overlay_plot_spec(
         Color for the overlay series.
     overlay_kwargs : dict, optional
         Direct styling kwargs (e.g., {'linestyle': '-.', 'linewidth': 3.0}).
-    overlay_spec : PlotSpec, optional
-        Full PlotSpec with complete control over styling.
+    overlay_spec : PlotStyleSpec, optional
+        Full PlotStyleSpec with complete control over styling.
 
     Returns
     -------
@@ -1146,14 +1156,16 @@ def plot_deterministic_results(
     plot_type: str = "pdf",
     title_str: Optional[str] = None,
     x_str: str = "Period",
-    plot_spec: Optional[PlotSpec] = None,
+    plot_spec: Optional[PlotStyleSpec] = None,
     overlay_data: Optional[Union[np.ndarray, Mapping[str, np.ndarray]]] = None,
     overlay_var_names: Optional[Sequence[str]] = None,
     overlay_name: str = "Data",
+    overlay_date_zero=None,
+    overlay_aliases: Optional[Mapping[str, str]] = None,
     overlay_style: Optional[str] = None,
     overlay_color: Optional[str] = None,
     overlay_kwargs: Optional[Dict[str, Any]] = None,
-    overlay_spec: Optional[PlotSpec] = None,
+    overlay_spec: Optional[PlotStyleSpec] = None,
     style_level: str = "full",
     var_ylims: Optional[Dict[str, tuple[float, float]]] = None,
     deviation_from: Optional[Union[tuple[str, Optional[str]], str]] = None,
@@ -1219,7 +1231,8 @@ def plot_deterministic_results(
     overlay_series_transforms : dict[str, SeriesTransform or dict], optional
         Per-series transform specifications applied only to the overlay result.
         When omitted, overlays inherit ``series_transforms`` for backward
-        compatibility.
+        compatibility. ``"no_diff"`` applies ``series_transforms`` with
+        differencing turned off, for data already in deviations.
     result_names : Sequence[str], optional
         Names for each result (used in legends). If None, defaults to
         explicit "Result {i}" entries followed by label-derived names
@@ -1232,19 +1245,27 @@ def plot_deterministic_results(
         Title string to display on plots.
     x_str : str, default "Period"
         Label for the x-axis.
-    plot_spec : PlotSpec, optional
+    plot_spec : PlotStyleSpec, optional
         Bundle of plot styling options passed through to plot_paths, plus
         optional series_transforms when not provided directly.
-    overlay_data : np.ndarray or dict[str, np.ndarray], optional
+    overlay_data : DataFrame, np.ndarray or dict[str, np.ndarray], optional
         External data to overlay on plots (e.g., empirical data for comparison).
-        Either a 2D array of shape (n_periods, n_vars) or a dict mapping variable
-        names to 1D arrays. When provided, this data is converted to a
+        A date-indexed DataFrame (see ``overlay_date_zero``), a 2D array of
+        shape (n_periods, n_vars), or a dict mapping variable names to 1D
+        arrays. When provided, this data is converted to a
         DeterministicResult and appended to the results list with special styling.
     overlay_var_names : Sequence[str], optional
         Variable names for overlay_data when it's an array. Required if
         overlay_data is an array; ignored if it's a dict.
     overlay_name : str, default "Data"
         Name for the overlay series (used in legends).
+    overlay_date_zero : date-like, optional
+        For a date-indexed DataFrame ``overlay_data``: the index label of the
+        row aligned with path row 0 (the initial state; impact is row 1).
+        Must match exactly one row. Default: the first row.
+    overlay_aliases : dict, optional
+        ``{model_variable: data_column}`` for series named differently in the
+        data (DataFrame or dict overlays).
     overlay_style : str, optional
         Style preset for overlay: 'dashdot' (default), 'dashed', 'dotted', or
         'markers'. Determines linestyle and marker behavior.
@@ -1253,8 +1274,8 @@ def plot_deterministic_results(
     overlay_kwargs : dict, optional
         Direct styling kwargs for overlay (e.g., {'linestyle': '-.', 'linewidth':
         3.0, 'alpha': 0.8}). Has higher priority than overlay_style/overlay_color.
-    overlay_spec : PlotSpec, optional
-        Full PlotSpec control for overlay styling. Has highest priority, overriding
+    overlay_spec : PlotStyleSpec, optional
+        Full PlotStyleSpec control for overlay styling. Has highest priority, overriding
         all other overlay styling parameters.
     deviation_from : tuple[str, str | None] or str, optional
         Result to use as the deviation baseline. Tuples match loaded
@@ -1374,6 +1395,8 @@ def plot_deterministic_results(
         overlay_data=overlay_data,
         overlay_var_names=overlay_var_names,
         overlay_name=overlay_name,
+        overlay_date_zero=overlay_date_zero,
+        overlay_aliases=overlay_aliases,
     )
 
     # Build name_to_parts for style fallback/level resolution. Label-loaded
@@ -1545,6 +1568,15 @@ def plot_deterministic_results(
     merged_kwargs.pop("save_csv", None)
     merged_kwargs.pop("csv_filename", None)
 
+    # plot_paths labels a line only if its group has a title. Project title
+    # tables rarely list the overlay, so give it its own name unless the caller
+    # titled it (hide it with legend_exclude instead).
+    titles = merged_kwargs.get("group_titles")
+    if overlay_data is not None and isinstance(titles, Mapping):
+        overlay_group = prep.result_names[-1]
+        if overlay_group not in titles:
+            merged_kwargs["group_titles"] = {**titles, overlay_group: overlay_name}
+
     return plot_paths(
         path_vals=prep.path_vals,
         full_list=prep.var_names,
@@ -1578,7 +1610,7 @@ def plot_model_irfs(
     x_str: str = "Period",
     n_periods: Optional[int] = None,
     shock_size: Union[float, dict[str, float]] = 1.0,
-    plot_spec: Optional[PlotSpec] = None,
+    plot_spec: Optional[PlotStyleSpec] = None,
     save_csv: bool = True,
     csv_filename: Optional[Union[str, Path]] = None,
     **kwargs,
@@ -1640,7 +1672,7 @@ def plot_model_irfs(
         the same size is used for all shocks. If a dict, maps shock names
         to their sizes. For shocks not in the dict, defaults to the shock's
         standard deviation from the first model's parameters (SIG_<shock>).
-    plot_spec : PlotSpec, optional
+    plot_spec : PlotStyleSpec, optional
         Bundle of plot styling options passed through to plot_paths.
     save_csv : bool, default True
         Whether to save the plotted values as tidy long-form CSV files.

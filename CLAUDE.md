@@ -69,7 +69,7 @@ Templates live in `src/equilibrium/templates/project_scaffold/`. `cli/scaffold.p
 - `{{PROJECT_NAME}}`, `{{PROJECT_SLUG}}`, `{{PROJECT_ENV}}` are substituted with plain string replacement
 - Lines between `# >>> example` and `# <<< example` are the RBC example (dropped with `--blank`); `# blank: <code>` lines appear only with `--blank`
 
-Generated layout: `main.py` (`CONFIGS` of `RunItem`s per run type), `model.py`, `blocks.py`, `parameters.py`, `specifications.py` (`configure_model` / `configure_experiment`), `fit_specifications.py` (`FitSpec`s run by `equilibrium.run_fit`), `constants.py`, `plot_irfs.py`, `plot_deterministic.py` + `plot_utils.py`, `data_manager.py` + `data/`, `Makefile`, `AGENTS.md` (+ `CLAUDE.md` importing it), `README.md`, `.env`, `.gitignore`. `tests/test_scaffold.py` checks rendering and runs the example end to end. Keep the generated example passing `ruff` and `black`.
+Generated layout: `main.py` (`CONFIGS` of `RunItem`s per run type), `model.py`, `blocks.py`, `parameters.py`, `specifications.py` (`configure_model` / `configure_experiment`), `fit_specifications.py` (`FitSpec`s run by `equilibrium.run_fit`), `constants.py`, `plot_irfs.py`, `plot_deterministic.py` (`FigureSpec`s), `data_manager.py` + `data/`, `Makefile`, `AGENTS.md` (+ `CLAUDE.md` importing it), `README.md`, `.env`, `.gitignore`. `tests/test_scaffold.py` checks rendering and runs the example end to end. Keep the generated example passing `ruff` and `black`.
 
 ## Architecture Overview
 
@@ -591,14 +591,14 @@ paths = plot_deterministic_results(
 )
 ```
 
-**Full Control with PlotSpec:**
+**Full Control with PlotStyleSpec:**
 
-For maximum control, use `PlotSpec` (highest priority):
+For maximum control, use `PlotStyleSpec` (highest priority; `PlotSpec` is a backward-compatible alias):
 
 ```python
-from equilibrium.plot import PlotSpec
+from equilibrium.plot import PlotStyleSpec
 
-overlay_spec = PlotSpec(
+overlay_spec = PlotStyleSpec(
     group_colors={'Empirical Data': 'darkgreen'},
     group_styles={'Empirical Data': '-.'},
     marker_styles={'Empirical Data': 's'},  # Square markers
@@ -615,7 +615,7 @@ paths = plot_deterministic_results(
 **Styling Priority:**
 
 When multiple styling parameters are provided, priority is:
-1. `overlay_spec` (highest - full PlotSpec control)
+1. `overlay_spec` (highest - full PlotStyleSpec control)
 2. `overlay_kwargs` (direct matplotlib kwargs)
 3. `overlay_style` + `overlay_color` (preset combinations)
 4. Defaults (black dash-dot line if nothing specified)
@@ -665,6 +665,26 @@ paths = plot_deterministic_results(
 - **Extra variables**: If overlay has variables not in simulation, they appear with NaN for simulation series
 - **Different lengths**: Plot truncates to minimum length across all series
 - **Missing var_names**: Array overlay without `overlay_var_names` raises `ValueError`
+
+**Figure sets with `FigureSpec`** (what to plot; shared styling is a `PlotStyleSpec`):
+
+```python
+from equilibrium.plot import FigureSpec
+
+fig = FigureSpec(
+    [("baseline", "tfp_shock")],
+    solver="deterministic",            # or "linear_sequence", "path" (single saved result)
+    overlay=True,
+    overlay_date_zero="2000-01-01",    # data date aligned with path row 0 (pre-shock)
+    style_overrides={"group_styles": {"baseline_tfp_shock": "--"}},
+)
+fig.render(style=plot_style, include_list=plot_vars, T_max=40,
+            overlay_data=df,                      # date-indexed DataFrame
+            overlay_aliases={"log_y": "log_gdp"}, # model var -> data column
+            overlay_series_transforms="no_diff")  # data already in deviations
+```
+
+`plot_deterministic_results` / `prepare_deterministic_paths` accept the same `overlay_date_zero`, `overlay_aliases` and `overlay_series_transforms="no_diff"` directly. The overlay always gets a legend entry (its `overlay_name`) unless titled otherwise or excluded with `legend_exclude`.
 
 **Helper Function:**
 

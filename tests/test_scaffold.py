@@ -24,7 +24,6 @@ EXPECTED_FILES = {
     "fit_specifications.py",
     "data_manager.py",
     "constants.py",
-    "plot_utils.py",
     "plot_irfs.py",
     "plot_deterministic.py",
     "Makefile",

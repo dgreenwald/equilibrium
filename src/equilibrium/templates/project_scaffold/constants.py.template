@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from equilibrium import SeriesTransform
-from equilibrium.plot import PlotSpec
+from equilibrium.plot import PlotStyleSpec
 
 ######################################################################
 # PATHS AND HORIZONS
@@ -103,7 +103,7 @@ colors = {key: val[1] for key, val in STYLE_TABLE.items()}
 styles = {key: val[2] for key, val in STYLE_TABLE.items()}
 markers = {key: val[3] for key, val in STYLE_TABLE.items()}
 
-plot_spec = PlotSpec(
+plot_style = PlotStyleSpec(
     var_titles=var_titles,
     group_titles=labels,
     group_colors=colors,

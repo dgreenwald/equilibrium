@@ -250,6 +250,105 @@ def overlay_to_result(
     )
 
 
+NO_DIFF = "no_diff"
+
+
+def _no_diff_transforms(series_transforms) -> dict:
+    """``series_transforms`` with differencing turned off (data in deviations)."""
+    import dataclasses
+
+    from ..solvers.results import _normalize_series_transform
+
+    return {
+        name: dataclasses.replace(_normalize_series_transform(spec), diff=False)
+        for name, spec in (series_transforms or {}).items()
+    }
+
+
+def resolve_overlay_data(
+    overlay_data,
+    include_list: Optional[Sequence[str]] = None,
+    *,
+    overlay_var_names: Optional[Sequence[str]] = None,
+    overlay_date_zero=None,
+    overlay_aliases: Optional[Mapping[str, str]] = None,
+):
+    """
+    Normalize overlay data to ``{model_variable: array}`` (or pass arrays through).
+
+    Parameters
+    ----------
+    overlay_data : DataFrame, dict or array
+        A DataFrame is indexed by date; ``overlay_date_zero`` selects the row
+        aligned with path row 0 (the initial state; impact is row 1).
+    include_list : sequence of str, optional
+        Model variables to look for. Default: every column (or key).
+    overlay_var_names : sequence of str, optional
+        Column names for array data (returned unchanged).
+    overlay_date_zero : date-like, optional
+        Index label of the DataFrame row aligned with path row 0. Must match
+        exactly one row. Default: the first row.
+    overlay_aliases : dict, optional
+        ``{model_variable: data_column}`` for series named differently in the
+        data.
+
+    Returns
+    -------
+    dict or ndarray
+    """
+    aliases = dict(overlay_aliases or {})
+
+    if hasattr(overlay_data, "columns"):  # DataFrame
+        df = overlay_data
+        if overlay_date_zero is not None:
+            try:
+                pos = df.index.get_loc(overlay_date_zero)
+            except KeyError:
+                raise KeyError(
+                    f"overlay_date_zero {overlay_date_zero!r} is not in the overlay "
+                    f"index ({df.index[0]} ... {df.index[-1]})"
+                ) from None
+            if not isinstance(pos, (int, np.integer)):
+                raise ValueError(
+                    f"overlay_date_zero {overlay_date_zero!r} matches several "
+                    "rows; give an exact index label"
+                )
+            df = df.iloc[int(pos) :]
+        columns = {str(c): c for c in df.columns}
+        get = lambda col: df[columns[col]].to_numpy(dtype=float)  # noqa: E731
+    elif isinstance(overlay_data, Mapping):
+        if overlay_date_zero is not None:
+            raise ValueError("overlay_date_zero requires a date-indexed DataFrame")
+        columns = {str(k): k for k in overlay_data}
+        get = lambda col: np.asarray(  # noqa: E731
+            overlay_data[columns[col]], dtype=float
+        )
+    else:
+        if overlay_date_zero is not None or aliases:
+            raise ValueError(
+                "overlay_date_zero and overlay_aliases need a DataFrame or dict "
+                "overlay, not an array"
+            )
+        return overlay_data
+
+    if include_list is None:
+        inverse = {col: var for var, col in aliases.items()}
+        variables = [inverse.get(col, col) for col in columns]
+    else:
+        variables = list(include_list)
+    resolved = {}
+    for var in variables:
+        col = aliases.get(var, var)
+        if col in columns:
+            resolved[var] = get(col)
+    missing_aliases = sorted(
+        col for var, col in aliases.items() if var in variables and col not in columns
+    )
+    if missing_aliases:
+        raise KeyError(f"overlay_aliases columns {missing_aliases} are not in the data")
+    return resolved
+
+
 def prepare_deterministic_paths(
     results: Optional[Sequence[Union["DeterministicResult", "SequenceResult"]]] = None,
     include_list: Optional[Sequence[str]] = None,
@@ -268,6 +367,8 @@ def prepare_deterministic_paths(
     overlay_data: Optional[Union[np.ndarray, Mapping[str, np.ndarray]]] = None,
     overlay_var_names: Optional[Sequence[str]] = None,
     overlay_name: str = "Data",
+    overlay_date_zero=None,
+    overlay_aliases: Optional[Mapping[str, str]] = None,
 ) -> PreparedPaths:
     """
     Prepare deterministic paths for plotting or numerical analysis.
@@ -298,7 +399,8 @@ def prepare_deterministic_paths(
     overlay_series_transforms : dict[str, SeriesTransform or dict], optional
         Per-series transform specifications applied only to the overlay result.
         When omitted, overlays inherit ``series_transforms`` for backward
-        compatibility.
+        compatibility. ``"no_diff"`` applies ``series_transforms`` with
+        differencing turned off, for data already in deviations.
     result_labels : Sequence[tuple[str, Optional[str]]], optional
         List of (model_label, experiment_label) pairs to load and prepare. Loaded
         results are appended after any explicit ``results``.
@@ -311,16 +413,23 @@ def prepare_deterministic_paths(
         Names for each result (used in legends/identification). If None, defaults
         to explicit "Result {i}" entries followed by label-derived names for any
         ``result_labels``.
-    overlay_data : np.ndarray or dict[str, np.ndarray], optional
-        External data to overlay (e.g., empirical data for comparison). Either
-        a 2D array of shape (n_periods, n_vars) or a dict mapping variable names
-        to 1D arrays. When provided, this data is converted to a DeterministicResult
-        and appended to the results list.
+    overlay_data : DataFrame, np.ndarray or dict[str, np.ndarray], optional
+        External data to overlay (e.g., empirical data for comparison): a
+        date-indexed DataFrame, a 2D array of shape (n_periods, n_vars), or a
+        dict mapping variable names to 1D arrays. When provided, this data is
+        converted to a DeterministicResult and appended to the results list.
     overlay_var_names : Sequence[str], optional
         Variable names for overlay_data when it's an array. Required if
         overlay_data is an array; ignored if it's a dict.
     overlay_name : str, default "Data"
         Name for the overlay series (used in result_names).
+    overlay_date_zero : date-like, optional
+        For a DataFrame overlay: the index label of the row aligned with path
+        row 0 (the initial state, before the shock; impact is row 1). Must
+        match exactly one row. Default: the first row.
+    overlay_aliases : dict, optional
+        ``{model_variable: data_column}`` for series whose data column has a
+        different name. Works for DataFrame and dict overlays.
 
     Returns
     -------
@@ -432,6 +541,13 @@ def prepare_deterministic_paths(
 
     # Process overlay data if provided
     if overlay_data is not None:
+        overlay_data = resolve_overlay_data(
+            overlay_data,
+            include_list,
+            overlay_var_names=overlay_var_names,
+            overlay_date_zero=overlay_date_zero,
+            overlay_aliases=overlay_aliases,
+        )
         # Get reference result for alignment (first result if available)
         reference_result = results_list[0] if results_list else None
 
@@ -455,11 +571,19 @@ def prepare_deterministic_paths(
     # different baselines or unit conversions than model-generated paths.
     processed_results: List[DeterministicResult] = []
     overlay_idx = len(results_list) - 1 if overlay_data is not None else None
-    effective_overlay_transforms = (
-        overlay_series_transforms
-        if overlay_series_transforms is not None
-        else series_transforms
-    )
+    if isinstance(overlay_series_transforms, str):
+        if overlay_series_transforms != NO_DIFF:
+            raise ValueError(
+                f"overlay_series_transforms must be a mapping or {NO_DIFF!r}, "
+                f"got {overlay_series_transforms!r}"
+            )
+        effective_overlay_transforms = _no_diff_transforms(series_transforms)
+    else:
+        effective_overlay_transforms = (
+            overlay_series_transforms
+            if overlay_series_transforms is not None
+            else series_transforms
+        )
 
     for idx, result in enumerate(results_list):
         transforms = (

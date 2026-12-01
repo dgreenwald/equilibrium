@@ -31,7 +31,7 @@ def main() -> None:
         plot_model_irfs(
             model_labels=model_labels,
             include_list=K.plot_vars,
-            plot_spec=K.plot_spec,
+            plot_spec=K.plot_style,
             shock_size=SHOCK_SIZE or 1.0,
             n_periods=K.Nt_plot,
             max_per_page=12,

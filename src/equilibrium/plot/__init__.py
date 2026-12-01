@@ -10,7 +10,9 @@ Plotting Functions
 - :func:`plot_deterministic_results`: Plot DeterministicResult or SequenceResult objects
 - :func:`plot_model_irfs`: Plot IRFs from multiple Model objects
 - :func:`plot_irf_results`: Plot IRFs from IrfResult dictionaries
-- :class:`PlotSpec`: Styling container for plot customization
+- :class:`PlotStyleSpec`: Shared styling (``PlotSpec`` is a backward-compatible alias)
+- :class:`FigureSpec`: One figure set of saved results (what to plot), rendered
+  with a shared ``PlotStyleSpec``
 
 Data Preparation
 ----------------
@@ -19,8 +21,10 @@ Data Preparation
 - :class:`PreparedPaths`: Container for prepared deterministic paths
 """
 
+from .figure_spec import FigureSpec
 from .plot import (
     PlotSpec,
+    PlotStyleSpec,
     plot_deterministic_results,
     plot_irf_results,
     plot_model_irfs,
@@ -30,6 +34,7 @@ from .preparation import (
     PreparedPaths,
     overlay_to_result,
     prepare_deterministic_paths,
+    resolve_overlay_data,
 )
 
 __all__ = [
@@ -38,9 +43,12 @@ __all__ = [
     "plot_deterministic_results",
     "plot_model_irfs",
     "plot_irf_results",
+    "PlotStyleSpec",
     "PlotSpec",
+    "FigureSpec",
     # Data preparation
     "prepare_deterministic_paths",
     "PreparedPaths",
     "overlay_to_result",
+    "resolve_overlay_data",
 ]

@@ -28,7 +28,7 @@ Outputs (cached solutions, results, plots, LaTeX tables) go to the equilibrium d
 | `specifications.py` | Model variants (`configure_model`) and experiments (`configure_experiment`) |
 | `fit_specifications.py` | Parameter fits to targets (`FitSpec`, run by `equilibrium.run_fit`) |
 | `constants.py` | Horizons, plotted variables, titles, styles, transforms |
-| `plot_irfs.py`, `plot_deterministic.py`, `plot_utils.py` | Plotting saved results |
+| `plot_irfs.py`, `plot_deterministic.py` | Plotting saved results (`equilibrium.plot.FigureSpec`) |
 | `data_manager.py`, `data/` | Empirical data for plot overlays |
 
 See `AGENTS.md` for the workflow, conventions, and how to add models, experiments, fits, and plots.

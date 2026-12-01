@@ -166,7 +166,7 @@ The project uses a flat layout organized around run profiles:
 | `specifications.py` | Feature labels to flags/params (`configure_model`) and to `DetSpec`s (`configure_experiment`) |
 | `fit_specifications.py` | Parameter fits to targets (`FitSpec`, run by `equilibrium.run_fit`) |
 | `constants.py` | Horizons, plotted variables, titles, styles, series transforms |
-| `plot_irfs.py`, `plot_deterministic.py`, `plot_utils.py` | Plot saved results (numbered `PLOT_SPECS`) |
+| `plot_irfs.py`, `plot_deterministic.py` | Plot saved results (numbered `FIGURE_SPECS` of `equilibrium.plot.FigureSpec`) |
 | `data_manager.py`, `data/` | Empirical data for plot overlays |
 | `Makefile` | One target per run type, plus `plots`, `all`, `check`, `local` |
 | `AGENTS.md`, `CLAUDE.md` | Workflow and conventions for AI agents and contributors |

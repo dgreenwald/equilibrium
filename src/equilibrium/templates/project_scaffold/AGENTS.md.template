@@ -18,8 +18,7 @@ This is a dynamic general-equilibrium model built with [`equilibrium`](https://g
 ├── fit_specifications.py  # FIT_SPECS: validated FitSpec (params + targets) per fit
 ├── constants.py           # Horizons, plot vars, titles, styles, series transforms
 ├── plot_irfs.py           # Plot saved IRFs (MODEL_GROUPS)
-├── plot_deterministic.py  # Plot saved paths (numbered PLOT_SPECS)
-├── plot_utils.py          # PlotItem dataclass
+├── plot_deterministic.py  # Plot saved paths (numbered FIGURE_SPECS)
 ├── data_manager.py        # Load empirical data (plot overlays)
 ├── data/                  # Project data (see data/README.md)
 ├── Makefile               # One target per run type, plots, check, local runs
@@ -119,12 +118,12 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 ### `constants.py`
 - `Nt_irf`, `Nt_linear_sequence`, `Nt_deterministic`, `Nt_plot`; `DATA_FILE`.
 - `plot_vars`, `var_titles`, `series_transforms` (explicit entries, then a rule: `log_*` -> percent deviation from period 0).
-- `STYLE_TABLE[label] = (title, color, linestyle, marker)` for model labels; `model_experiment` keys inherit the model style. Expanded to `labels/colors/styles/markers` and `plot_spec`.
+- `STYLE_TABLE[label] = (title, color, linestyle, marker)` for model labels; `model_experiment` keys inherit the model style. Expanded to `labels/colors/styles/markers` and `plot_style` (a `PlotStyleSpec`).
 
 ### Plotting
 - `plot_irfs.py`: `MODEL_GROUPS` (lists of model labels) and `SHOCK_SIZE` (in standard deviations).
-- `plot_deterministic.py`: `PLOT_SPECS = {n: PlotItem(...)}` and `DEFAULT_PLOTS`. Keep numbers stable once figures are referenced elsewhere; add new ones rather than renumbering. Use `PlotItem.style_overrides` / `plot_kwargs` for figure-specific tweaks instead of special cases in the loop.
-- `PlotItem(plot_data=True, data_start=...)` overlays columns of `data/data.csv` whose names match plotted variables (same units as the model variable).
+- `plot_deterministic.py`: `FIGURE_SPECS = {n: equilibrium.plot.FigureSpec(...)}` and `DEFAULT_PLOTS`. A `FigureSpec` says what to plot (`result_labels`, `solver` = "deterministic" / "linear_sequence" / "path", `include_list`, `T_max`, `deviation_from`); `fig.render(style=K.plot_style, ...)` applies the shared styling. Keep numbers stable once figures are referenced elsewhere; add new ones rather than renumbering. Use `FigureSpec.style_overrides` / `plot_kwargs` for figure-specific tweaks instead of special cases in the loop.
+- `FigureSpec(overlay=True, overlay_date_zero=...)` overlays columns of `data/data.csv` whose names match plotted variables (same units as the model variable); `overlay_date_zero` is the data date aligned with t=0 (pre-shock). Map differently named columns with `render(overlay_aliases={model_var: column})`; use `overlay_series_transforms="no_diff"` for data already in deviations.
 
 ## Equation System
 
