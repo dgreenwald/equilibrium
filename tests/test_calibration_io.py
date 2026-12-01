@@ -260,3 +260,113 @@ class TestCalibrateAutoSave:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestReadSelectedParams:
+    """``read_calibrated_params(label, names=...)``."""
+
+    @pytest.fixture
+    def saved(self, tmp_path):
+        save_calibrated_params(
+            {"bet": 0.96, "delta": 0.08, "regime_tau_r1": 0.3},
+            "selected",
+            save_dir=tmp_path,
+        )
+        return tmp_path
+
+    def test_returns_only_requested_names_in_order(self, saved):
+        params = read_calibrated_params(
+            "selected", names=["delta", "bet"], save_dir=saved
+        )
+        assert params == {"delta": 0.08, "bet": 0.96}
+        assert list(params) == ["delta", "bet"]
+
+    def test_single_name_string(self, saved):
+        assert read_calibrated_params("selected", names="bet", save_dir=saved) == {
+            "bet": 0.96
+        }
+
+    def test_regime_base_names(self, saved):
+        params = read_calibrated_params(
+            "selected", names=["tau", "bet"], regime=1, save_dir=saved
+        )
+        assert params == {"tau": 0.3, "bet": 0.96}
+
+    def test_missing_names_listed_together(self, saved):
+        with pytest.raises(KeyError) as exc:
+            read_calibrated_params(
+                "selected", names=["bet", "gam", "alp"], save_dir=saved
+            )
+        message = str(exc.value)
+        assert "'gam'" in message and "'alp'" in message
+        assert "Available parameters" in message
+
+    def test_default_fills_missing_names(self, saved, caplog):
+        params = read_calibrated_params(
+            "selected",
+            names=["bet", "gam"],
+            default={"bet": 0.5, "gam": 2.0},
+            save_dir=saved,
+        )
+        assert params == {"bet": 0.96, "gam": 2.0}
+        assert "using defaults" in caplog.text
+
+    def test_missing_file_uses_complete_default(self, tmp_path, caplog):
+        params = read_calibrated_params(
+            "nope", names=["bet"], default={"bet": 0.95}, save_dir=tmp_path
+        )
+        assert params == {"bet": 0.95}
+        assert "No calibration saved" in caplog.text
+
+    def test_missing_file_with_incomplete_default_raises(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            read_calibrated_params(
+                "nope", names=["bet", "gam"], default={"bet": 0.95}, save_dir=tmp_path
+            )
+
+    def test_without_names_is_unchanged(self, saved):
+        assert read_calibrated_params("selected", save_dir=saved) == {
+            "bet": 0.96,
+            "delta": 0.08,
+            "regime_tau_r1": 0.3,
+        }
+
+
+class TestWarmStartLabelSequence:
+    """``calibrate(initialize_from_saved=True, load_label=[...])``."""
+
+    def _run(self, tmp_path, load_label, caplog):
+        import logging
+
+        model = create_simple_model()
+        irf = model.linear_mod.compute_irfs(10)["Z_til"]
+        target = irf.UX[5, irf.var_names.index("I")] * 0.01
+        caplog.set_level(logging.INFO, logger="equilibrium.solvers.calibration")
+        return calibrate(
+            model=model,
+            targets=[PointTarget(variable="I", time=5, value=target)],
+            calib_params=[ShockParam("Z_til", initial=0.02, bounds=(0.0, 0.1))],
+            solver="linear_irf",
+            spec=LinearSpec(shock_name="Z_til", shock_size=0.01, Nt=10),
+            save_dir=tmp_path,
+            initialize_from_saved=True,
+            load_label=load_label,
+            calibrate_initial=False,
+        )
+
+    def test_first_existing_label_is_used(self, tmp_path, caplog):
+        save_calibrated_params({"shock_Z_til_r0_t0": 0.011}, "related", tmp_path)
+        save_calibrated_params({"shock_Z_til_r0_t0": 0.05}, "later", tmp_path)
+        result = self._run(tmp_path, ["never_run", "related", "later"], caplog)
+        assert result.success
+        assert "loaded 1/1 parameters from 'related'" in caplog.text
+
+    def test_no_label_found_warns_and_keeps_initial(self, tmp_path, caplog):
+        result = self._run(tmp_path, ["a", "b"], caplog)
+        assert result.success
+        assert "no saved file found for ['a', 'b']" in caplog.text
+
+    def test_single_label_still_works(self, tmp_path, caplog):
+        save_calibrated_params({"shock_Z_til_r0_t0": 0.011}, "one", tmp_path)
+        self._run(tmp_path, "one", caplog)
+        assert "loaded 1/1 parameters from 'one'" in caplog.text

@@ -497,14 +497,13 @@ from equilibrium import save_calibrated_params, read_calibrated_param, read_cali
 save_calibrated_params(
     params={'bet': 0.96, 'delta': 0.08},
     label='baseline_model',
-    regime=0,
 )
 
 # Read a single calibrated parameter
-bet_value = read_calibrated_param('bet', label='baseline_model', regime=0)
+bet_value = read_calibrated_param('baseline_model', 'bet')
 
 # Read multiple calibrated parameters at once (returns dict)
-params = read_calibrated_params(['bet', 'delta'], label='baseline_model', regime=0)
+params = read_calibrated_params('baseline_model', names=['bet', 'delta'])
 ```
 
 **Important**: These I/O functions are separate from `read_steady_value()` / `read_steady_values()`, which load endogenous variable values. Use `read_calibrated_param()` for parameter values, `read_steady_value()` for state/control variables.

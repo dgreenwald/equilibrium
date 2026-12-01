@@ -407,14 +407,13 @@ from equilibrium import save_calibrated_params, read_calibrated_param, read_cali
 save_calibrated_params(
     params={'bet': 0.96, 'delta': 0.08},
     label='baseline_model',
-    regime=0,
 )
 
 # Read a single calibrated parameter
-bet_value = read_calibrated_param('bet', label='baseline_model', regime=0)
+bet_value = read_calibrated_param('baseline_model', 'bet')
 
 # Read multiple calibrated parameters at once
-params = read_calibrated_params(['bet', 'delta'], label='baseline_model', regime=0)
+params = read_calibrated_params('baseline_model', names=['bet', 'delta'])
 ```
 
 ### Working with Model Variants
@@ -493,8 +492,8 @@ steady_c = read_steady_value("c", label="my_model")
 steady_vals = read_steady_values(["c", "k", "y"], label="my_model")
 
 # Read calibrated parameters
-bet_value = read_calibrated_param('bet', label='my_model', regime=0)
-params = read_calibrated_params(['bet', 'delta'], label='my_model', regime=0)
+bet_value = read_calibrated_param('my_model', 'bet')
+params = read_calibrated_params('my_model', names=['bet', 'delta'])
 ```
 
 ## API Reference

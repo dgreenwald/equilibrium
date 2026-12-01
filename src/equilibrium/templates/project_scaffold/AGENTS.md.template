@@ -114,7 +114,7 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 - `main.py` calls `equilibrium.run_fit`, which builds the `DetSpec` with `configure_experiment`, runs `calibrate`, saves, and prints `result.summary()` (parameters and a model/target/error table).
 - Custom objectives: a `FunctionalTarget(func=solution -> errors, names=[...], target_values=[...])` (names and values make the summary readable). Custom solution pipelines: `run_fit(..., solver="custom", solution_builder=model -> path)` with `Nt={"custom": ...}` (only `ModelParam`s).
 - Targets are evaluated after `constants.series_transforms`. **Timing:** every saved result has the pre-shock state at `t=0` and impact at `t=1` (IRFs are computed with `drop_initial=False` to match deterministic paths).
-- Results are saved under `fit_label(model, fit, solver)` = `<model>_<fit>_<solver>`; read them with `read_calibrated_params(label)`. Shock sizes are keyed `shock_<shock>_r<regime>_t<period>`. Warm-start a refit with `options={"initialize_from_saved": True}`.
+- Results are saved under `fit_label(model, fit, solver)` = `<model>_<fit>_<solver>`; read them with `read_calibrated_params(label, names=[...])` (e.g. in `get_params`, before variant overrides). Shock sizes are keyed `shock_<shock>_r<regime>_t<period>`. Warm-start a refit with `options={"initialize_from_saved": True}` (add `"load_label": [other_label, ...]` to start a new fit from a related one).
 
 ### `constants.py`
 - `Nt_irf`, `Nt_linear_sequence`, `Nt_deterministic`, `Nt_plot`; `DATA_FILE`.

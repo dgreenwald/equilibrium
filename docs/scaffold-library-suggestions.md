@@ -163,17 +163,19 @@ calib_param_key(param)                     # result/saved name, e.g. "shock_Z_ti
 | `calibration_options` | `options` (solver keyword arguments go in `solver_options`) |
 | `guess_overrides` | `guess_overrides`, keyed by `calib_param_key` |
 
-### 8. Calibration "families" (reading fitted parameters across variants)
+### 8. Calibration "families" (reading fitted parameters across variants) — **done** (reduced scope)
 
-**Today:** bank_capital's `constants.get_calibration_model_label()` / `get_calibration_run_label()` map variants (`capital_structure_no_mtm`) onto the model whose fit they inherit (`capital_structure`). `specifications._get_fitted_inv_efficiency_shock()` then tries several solver labels in order. Every project with fitted parameters ends up with this indirection.
+**Was:** bank_capital's `constants.get_calibration_model_label()` / `get_calibration_run_label()` map variants (`capital_structure_no_mtm`) onto the model whose fit they inherit (`capital_structure`), using substring matching. `parameters.py` then reads fitted values one at a time with defaults, and `specifications._get_fitted_inv_efficiency_shock()` tries several solver labels in order.
 
-**Proposal:**
-```python
-read_calibrated_params(names, label=[label_a, label_b], default=None)  # first hit wins
-Model(..., calibration_source="capital_structure_tfp_fit_linear_sequence")
-# -> parameters saved under that label are applied before solve_steady
-```
-With `calibration_source`, a variant automatically reuses its parent's fitted values. The project then only declares the mapping and no longer threads values through `get_params`.
+**Decided:** keep reading fitted values explicit in project code, with no `Model(calibration_source=...)` hook. Variants deliberately override some fitted values after reading them, for example `high_loan_cost` sets `loan_cost_exp`, and an automatic updater would clobber those overrides. Results normally come from one specific fit, so fallback label sequences matter only for warm starts. Variant-to-family mapping (substring matching) stays in the project.
+
+**Implemented:**
+- `read_calibrated_params(label, names=[...], default=None, regime=None)` returns only the requested names, in order.
+  - Missing names raise one `KeyError` that lists them alongside the available names.
+  - `default` is applied per name, and a warning is logged whenever defaults are used.
+  - Without `names`, the behaviour is unchanged.
+- `calibrate(..., initialize_from_saved=True, load_label=[a, b, ...])` (also `calibrate_custom`, and `FitSpec.options`) warm-starts from the first label that has a saved file, and logs which one it used.
+- Fixed the README/CLAUDE.md examples of `read_calibrated_param(s)` / `save_calibrated_params`, which used signatures that don't exist.
 
 ### 9. Time-series (Kalman) fitting workflow
 

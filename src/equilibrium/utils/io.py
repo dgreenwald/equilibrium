@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
 
 from ..settings import get_settings
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ..solvers.results import DeterministicResult, IrfResult, SequenceResult
@@ -537,16 +541,20 @@ def read_calibrated_params(
     default: Optional[dict[str, float]] = None,
     save_dir: Optional[Path | str] = None,
     regime: Optional[int] = None,
+    *,
+    names: Optional[Sequence[str]] = None,
 ) -> dict[str, float]:
     """
-    Read all calibrated parameters from a saved JSON file.
+    Read calibrated parameters from a saved JSON file.
 
     Parameters
     ----------
     label : str
-        Label identifying the calibration file.
+        Label identifying the calibration file, e.g. ``fit_label(...)``.
     default : dict[str, float] | None, optional
-        Default dictionary to return if file not found.
+        Fallback values. Without ``names``, returned as is if the file is not
+        found. With ``names``, used per name: for names missing from the file,
+        or for all names if the file is not found (a warning is logged).
     save_dir : Path | str | None, optional
         Directory containing calibration files.
     regime : int | None, optional
@@ -555,12 +563,28 @@ def read_calibrated_params(
         - Regime-specific parameters (e.g., "regime_tau_r1") are included only
           if they match the regime, and are renamed to their base name (e.g., "tau").
         - Shock parameters are included only if they match the regime.
+    names : sequence of str, optional
+        Return only these parameters (names as stored, or base names of
+        regime parameters when ``regime`` is given). Raises ``KeyError``
+        listing the available names if any is missing and not in ``default``.
 
     Returns
     -------
     dict[str, float]
         Mapping of parameter names to calibrated values.
+
+    Examples
+    --------
+    >>> par.update(  # doctest: +SKIP
+    ...     read_calibrated_params(
+    ...         fit_label("baseline", "tfp_fit", "linear_sequence"),
+    ...         names=["PERS_log_Z_til", "shock_log_Z_til_r0_t0"],
+    ...     )
+    ... )
     """
+    if names is not None:
+        return _select_calibrated_params(label, names, default, save_dir, regime)
+
     if save_dir is None:
         settings = get_settings()
         save_dir = settings.paths.save_dir
@@ -624,6 +648,47 @@ def read_calibrated_params(
         filtered_params[key] = value
 
     return filtered_params
+
+
+def _select_calibrated_params(
+    label: str,
+    names: Sequence[str],
+    default: Optional[dict[str, float]],
+    save_dir: Optional[Path | str],
+    regime: Optional[int],
+) -> dict[str, float]:
+    """``read_calibrated_params(..., names=...)``: pick names, per-name defaults."""
+    names = [names] if isinstance(names, str) else list(names)
+    default = default or {}
+    try:
+        saved = read_calibrated_params(label, save_dir=save_dir, regime=regime)
+    except FileNotFoundError:
+        if not names or any(name not in default for name in names):
+            raise
+        logger.warning(
+            "No calibration saved for label %r; using default values for %s.",
+            label,
+            names,
+        )
+        return {name: float(default[name]) for name in names}
+
+    missing = [name for name in names if name not in saved and name not in default]
+    if missing:
+        raise KeyError(
+            f"Parameters {missing} not found in calibration {label!r} "
+            f"(regime={regime}). Available parameters: {sorted(saved)}"
+        )
+    from_default = [name for name in names if name not in saved]
+    if from_default:
+        logger.warning(
+            "Calibration %r has no values for %s; using defaults.",
+            label,
+            from_default,
+        )
+    return {
+        name: float(saved[name]) if name in saved else float(default[name])
+        for name in names
+    }
 
 
 def read_calibrated_param(
