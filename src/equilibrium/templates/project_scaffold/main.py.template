@@ -15,11 +15,11 @@ into flags/params in ``specifications.py``.
 
 import argparse
 
-from equilibrium import ModSpec, RunItem
+from equilibrium import FitSpec, ModSpec, RunItem, run_fit
 from equilibrium.solvers import deterministic, linear
 
 import constants as K
-from fit_manager import run_fit
+from fit_specifications import FIT_SPECS
 from model import create_model
 from specifications import configure_experiment, configure_model
 
@@ -126,6 +126,17 @@ DEFAULT_EXPERIMENTS = {
 # =============================================================================
 
 
+def get_fit(name) -> FitSpec:
+    """Look up a ``FitSpec`` in ``fit_specifications.FIT_SPECS``."""
+    name = ModSpec.coerce(name).label
+    try:
+        return FIT_SPECS[name]
+    except KeyError:
+        raise KeyError(
+            f"Unknown fit {name!r}; available: {sorted(FIT_SPECS)}"
+        ) from None
+
+
 def fallback_labels(label: str, main_label: str) -> list[str]:
     """Models whose cached steady states seed ``label`` when it has none."""
     return [*INIT_FROM.get(label, []), main_label]
@@ -157,11 +168,20 @@ def run(run_type: str, runs: list[RunItem], main_label: str) -> None:
             mod.compute_linear_irfs(K.Nt_irf, drop_initial=False)
 
         for exper in item.experiments:
-            if "fit_deterministic" in tasks:
-                run_fit(mod, exper, solver_kind="deterministic")
-                continue
-            if "fit_linear_sequence" in tasks:
-                run_fit(mod, exper, solver_kind="linear_sequence")
+            fit_solver = next(
+                (t.removeprefix("fit_") for t in tasks if t.startswith("fit_")), None
+            )
+            if fit_solver is not None:
+                # Saves fitted params under "<model>_<fit>_<solver>"
+                # (equilibrium.fit_label); read with read_calibrated_params.
+                run_fit(
+                    mod,
+                    get_fit(exper),
+                    solver=fit_solver,
+                    build_spec=configure_experiment,
+                    mod_spec=mod_spec,
+                    series_transforms=K.series_transforms,
+                )
                 continue
 
             det_spec, exper = configure_experiment(exper, mod_spec=mod_spec, mod=mod)

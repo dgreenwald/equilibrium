@@ -22,7 +22,6 @@ EXPECTED_FILES = {
     "parameters.py",
     "specifications.py",
     "fit_specifications.py",
-    "fit_manager.py",
     "data_manager.py",
     "constants.py",
     "plot_utils.py",
@@ -127,6 +126,7 @@ def test_scaffold_runs_steady_and_irfs(tmp_path):
     for args in (
         ["--run-type", "irfs", "--model-spec", "baseline"],
         ["--run-type", "linear_sequence", "--model-spec", "baseline"],
+        ["--run-type", "fit_linear_sequence", "--model-spec", "baseline"],
     ):
         proc = subprocess.run(
             [sys.executable, "main.py", *args],
@@ -137,3 +137,5 @@ def test_scaffold_runs_steady_and_irfs(tmp_path):
             timeout=600,
         )
         assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-4000:]
+        if args[1] == "fit_linear_sequence":
+            assert "baseline_tfp_fit_linear_sequence: success" in proc.stdout

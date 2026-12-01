@@ -1,47 +1,59 @@
 """Fit specifications: parameters to estimate and the targets they match.
 
-Each entry of ``FIT_SPECS`` is plain data consumed by ``fit_manager.run_fit``:
+Each ``FitSpec`` is validated when this module is imported (inverted bounds,
+targets beyond the horizon, unknown options), and ``equilibrium.run_fit``
+checks it against the model before optimizing. Fields:
 
+name : str
+    Fit name; ``main.py`` runs it via ``RunItem(model, ["<name>"])``.
 experiment : str or list of str
     Experiment features passed to ``configure_experiment``.
-Nt_by_solver : dict
+Nt : dict
     Simulation horizon for each solver ("deterministic", "linear_sequence").
-free_params : list of (name, initial, (lo, hi))
-    Model parameters (``ModelParam``); each change re-solves the steady state.
-shock_params : list of (shock, initial, (lo, hi), regime, period)
-    Shock sizes in the ``DetSpec`` (``ShockParam``); cheap to vary.
-point_targets : list of (variable, period, value)
-    ``PointTarget``s, evaluated on paths after ``constants.series_transforms``
-    (so ``log_*`` targets are in percent deviations from period 0).
-calibration_options : dict
-    Extra keyword arguments for ``equilibrium.calibrate``.
+params : list
+    ``ModelParam`` (re-solves the steady state) and ``ShockParam`` (shock size
+    in the ``DetSpec``; cheap to vary).
+targets : list
+    ``PointTarget(variable, time, value)``, evaluated on paths after
+    ``constants.series_transforms`` (so ``log_*`` targets are in percent
+    deviations from t=0, the pre-shock steady state). Use
+    ``FunctionalTarget`` (with ``names`` / ``target_values``) for custom
+    objectives such as moments or regression coefficients.
+guess_overrides : dict, optional
+    ``{model_label: {param: initial}}`` starting values for model variants.
+options : dict, optional
+    Extra keyword arguments for ``equilibrium.calibrate`` (``tol``,
+    ``maxiter``, ``method``, ``initialize_from_saved``, ...).
 
-Use as many free parameters as targets for an exactly identified fit (root
+Use as many parameters as targets for an exactly identified fit (root
 finding); more targets than parameters switches to minimization.
 """
 
-FIT_SPECS = {
-    # >>> example
-    "tfp_fit": {
+from equilibrium import FitSpec
+
+# >>> example
+from equilibrium import ModelParam, PointTarget, ShockParam
+
+_FITS: tuple[FitSpec, ...] = (
+    FitSpec(
         # Choose the TFP innovation and its persistence so output rises 1.2% on
         # impact (t=1; t=0 is the pre-shock steady state) and is still 0.6%
         # above steady state 8 quarters later (t=9).
-        "experiment": "tfp_shock",
-        "Nt_by_solver": {"deterministic": 100, "linear_sequence": 40},
-        "free_params": [
-            ("PERS_log_Z_til", 0.95, (0.5, 0.995)),
+        name="tfp_fit",
+        experiment="tfp_shock",
+        Nt={"deterministic": 100, "linear_sequence": 40},
+        params=[
+            ModelParam("PERS_log_Z_til", 0.95, (0.5, 0.995)),
+            ShockParam("log_Z_til", 0.01, (0.0, 0.05), regime=0, period=0),
         ],
-        "shock_params": [
-            ("log_Z_til", 0.01, (0.0, 0.05), 0, 0),
+        targets=[
+            PointTarget("log_y", 1, 1.2),
+            PointTarget("log_y", 9, 0.6),
         ],
-        "point_targets": [
-            ("log_y", 1, 1.2),
-            ("log_y", 9, 0.6),
-        ],
-        "calibration_options": {
-            "tol": 1e-8,
-            "maxiter": 50,
-        },
-    },
-    # <<< example
-}
+        options={"tol": 1e-8, "maxiter": 50},
+    ),
+)
+# <<< example
+# blank: _FITS: tuple[FitSpec, ...] = ()
+
+FIT_SPECS: dict[str, FitSpec] = {fit.name: fit for fit in _FITS}

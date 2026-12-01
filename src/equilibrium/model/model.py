@@ -1537,9 +1537,11 @@ class Model:
                     # Also update init_dict for consistency
                     self.init_dict[param_name] = steady_value
 
-        # Mark steady state as solved
+        # Mark steady state as solved. Any existing linearization was taken
+        # around the previous steady state, so it must be recomputed.
         self._steady_solved = True
         self._calibrated = calibrate
+        self._linearized = False
 
     def _load_steady_snapshot(
         self, backup_to_use: int | None = None, _from_label: str | None = None

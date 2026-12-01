@@ -120,38 +120,48 @@ Not done: flipping the global default to `drop_initial=False`, which would shift
 
 ## P2 — Generic machinery that projects currently own
 
-### 7. Fit specifications as package data types
+### 7. Fit specifications as package data types — **done**
 
-**Today:** bank_capital's `fit_manager.py` (344 lines) and the scaffold's `fit_manager.py` turn tuple-based `FIT_SPECS` into `ModelParam`/`ShockParam`/`PointTarget`. They also look up horizons per solver, apply per-model initial-guess overrides (`apply_guess_overrides`), build save labels and print summaries. None of this is model-specific.
+**Was:** bank_capital's `fit_manager.py` (344 lines) and the scaffold's `fit_manager.py` turned tuple-based `FIT_SPECS` into `ModelParam`/`ShockParam`/`PointTarget`, looked up horizons per solver, applied per-model initial-guess overrides, built save labels and printed summaries.
 
-**Proposal:** A declarative `FitSpec` plus a runner:
+**Implemented** (`solvers/fitting.py`, exported from `equilibrium`):
 ```python
-from equilibrium import FitSpec, run_fit
-
-FIT_SPECS = {
-    "tfp_fit": FitSpec(
-        experiment="tfp_shock",
-        Nt={"deterministic": 100, "linear_sequence": 40},
-        params=[ModelParam("PERS_log_Z_til", 0.95, (0.5, 0.995)),
-                ShockParam("log_Z_til", 0.01, (0.0, 0.05))],
-        targets=[PointTarget("log_y", 1, 1.2), PointTarget("log_y", 9, 0.6)],
-        guess_overrides={"baseline_labor": {"PERS_log_Z_til": 0.9}},
-        options=dict(tol=1e-8, maxiter=50),
-    ),
-}
-
-result = run_fit(mod, FIT_SPECS["tfp_fit"], solver="linear_sequence",
-                 build_spec=configure_experiment,     # callback: exper -> DetSpec
-                 series_transforms=K.series_transforms,
-                 label=None)                          # default: f"{mod.label}_{name}_{solver}"
-print(result.summary())                               # params, per-target model/target/resid
+FitSpec(
+    name, experiment,              # feature names (-> build_spec) or a DetSpec / LinearSpec
+    Nt={"deterministic": 100, "linear_sequence": 40},   # keys = allowed solvers (+ "linear_irf", "custom")
+    params=[ModelParam(...), ShockParam(...), RegimeParam(...)],
+    targets=[PointTarget(...), FunctionalTarget(...)],
+    guess_overrides={model_label: {param_key: initial}},
+    series_transforms=None, options={...}, solver_options={...}, description="",
+)
+run_fit(mod, fit, solver=..., build_spec=configure_experiment, mod_spec=None,
+        series_transforms=None, solution_builder=None, label=None,
+        save_tex=False, print_summary=True, **overrides)   # overrides merge over options
+fit_label(model_label, fit_name, solver)   # "<model>_<fit>_<solver>"
+calib_param_key(param)                     # result/saved name, e.g. "shock_Z_til_r0_t0"
 ```
-Related additions:
-- `initialize_from_saved="latest"`: warm-start from the last fit of the same label. bank_capital pops this option manually.
-- `CalibrationResult.summary()` and `CalibrationResult.target_table()`, which replace `summarize_fit_result`.
-- A `fit_label(model_label, fit_name, solver)` convention function, shared by saving and `read_calibrated_params`.
+- **Validation.** `FitSpec` collects every problem into one error when constructed: unknown solvers, non-positive horizons, targets beyond a horizon, duplicate parameters, unknown or out-of-bounds guess overrides, and `options` keys that `calibrate` doesn't accept or that `run_fit` sets itself. Before optimizing, `run_fit` reports parameters, shocks and target variables the model lacks.
+- **`options` vs `solver_options`.** `options` holds `calibrate` arguments and is checked. `solver_options` holds solver keyword arguments and is passed through unchecked.
+- **`build_spec`.** It is called as `build_spec(experiment, *, mod_spec, mod, Nt)` and may return a tuple. This matches the existing `configure_experiment` signatures.
+- **Custom objectives.** `FunctionalTarget` gained `names` / `target_values`. `CalibrationResult` gained `target_details`, `label`, `target_table()` and `summary()`, which replace project summary printers.
+- **Custom pipelines.** `run_fit(solver="custom", solution_builder=...)` routes to `calibrate_custom`.
+- **Warm start** is `options={"initialize_from_saved": True}` (or `run_fit(..., initialize_from_saved=True)`). `save_tex=True` covers the LaTeX hook from item 12.
+- `ShockParam` now checks that `initial` lies within `bounds`.
 
-**Scaffold impact:** Remove `fit_manager.py`. `fit_specifications.py` becomes typed and validated: inverted bounds and unknown parameters fail early, not mid-optimization.
+**Scaffold:** `fit_manager.py` is gone. `fit_specifications.py` defines `FitSpec`s, and `main.py` calls `equilibrium.run_fit`. The end-to-end test runs `fit_linear_sequence`.
+
+**Migrating from dict `FIT_SPECS`** (there is no automatic converter):
+
+| old key | new field |
+|---|---|
+| `experiment` | `experiment` |
+| `Nt_by_solver` | `Nt` |
+| `free_params: (name, init, bounds)` | `ModelParam(name, init, bounds)` in `params` |
+| `shock_params: (name, init, bounds, r, p)` | `ShockParam(name, init, bounds, regime=r, period=p)` in `params` |
+| `point_targets: (var, t, value)` | `PointTarget(var, t, value)` in `targets` |
+| project objectives (e.g. `beta_targets`) | `FunctionalTarget(func, names=..., target_values=...)` in `targets` |
+| `calibration_options` | `options` (solver keyword arguments go in `solver_options`) |
+| `guess_overrides` | `guess_overrides`, keyed by `calib_param_key` |
 
 ### 8. Calibration "families" (reading fitted parameters across variants)
 

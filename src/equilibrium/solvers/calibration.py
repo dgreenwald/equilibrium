@@ -150,6 +150,13 @@ class FunctionalTarget:
         Weights for vector-valued functional targets in over-identified problems.
         If None, defaults to ones. Should match the length of the vector returned
         by func. For scalar functions, this is treated as a single weight.
+    names : list of str, optional
+        Label for each element of the returned error vector, used by
+        ``CalibrationResult.target_table()`` and ``summary()``.
+    target_values : np.ndarray or list, optional
+        Target value for each element, if ``func`` returns
+        ``model_value - target_value``. Lets summaries report model values
+        (``target_value + error``) alongside the targets.
 
     Examples
     --------
@@ -179,13 +186,32 @@ class FunctionalTarget:
     ]
     description: str = ""
     weights: Optional[Union[np.ndarray, list]] = None
+    names: Optional[list[str]] = None
+    target_values: Optional[Union[np.ndarray, list]] = None
 
     def __post_init__(self):
-        """Validate and convert weights."""
+        """Validate and convert weights, names and target values."""
         if self.weights is not None:
             self.weights = np.atleast_1d(self.weights)
             if np.any(self.weights <= 0):
                 raise ValueError("All weights must be positive")
+        if self.names is not None:
+            self.names = list(self.names)
+        if self.target_values is not None:
+            self.target_values = np.atleast_1d(
+                np.asarray(self.target_values, dtype=float)
+            )
+        lengths = {
+            name: len(value)
+            for name, value in (
+                ("weights", self.weights),
+                ("names", self.names),
+                ("target_values", self.target_values),
+            )
+            if value is not None
+        }
+        if len(set(lengths.values())) > 1:
+            raise ValueError(f"FunctionalTarget lengths must agree, got {lengths}")
 
 
 @dataclass
@@ -276,6 +302,11 @@ class ShockParam:
             raise ValueError(
                 f"ShockParam bounds are inverted: lower ({lo}) > upper ({hi})"
             )
+        if not (lo <= self.initial <= hi):
+            raise ValueError(
+                f"ShockParam initial value {self.initial} is outside "
+                f"bounds ({lo}, {hi})"
+            )
 
 
 @dataclass
@@ -328,6 +359,29 @@ class RegimeParam:
             )
 
 
+def calib_param_key(param: Union[ModelParam, ShockParam, RegimeParam]) -> str:
+    """
+    Name of a calibrated parameter in ``CalibrationResult.parameters``.
+
+    This is also the key in saved calibration files, so it is what
+    ``initialize_from_saved`` and ``read_calibrated_params`` see.
+
+    Examples
+    --------
+    >>> calib_param_key(ModelParam("bet", 0.95, (0.9, 0.99)))
+    'bet'
+    >>> calib_param_key(ShockParam("Z_til", 0.01, (0.0, 0.1), regime=0, period=2))
+    'shock_Z_til_r0_t2'
+    >>> calib_param_key(RegimeParam("tau", [1, 2], 0.3, (0.0, 1.0)))
+    'regime_tau_r1_2'
+    """
+    if isinstance(param, ShockParam):
+        return f"shock_{param.name}_r{param.regime}_t{param.period}"
+    if isinstance(param, RegimeParam):
+        return f"regime_{param.name}_r" + "_".join(str(r) for r in param.regime)
+    return param.name
+
+
 @dataclass
 class GridSearchResult:
     """Grid diagnostics; arrays use ``CalibrationResult.parameters_array`` order.
@@ -370,6 +424,11 @@ class CalibrationResult:
         The final model instance with fitted parameters.
     grid_search : GridSearchResult | None
         Initial grid diagnostics, or None when grid search was disabled.
+    target_details : list of dict, optional
+        Per-target evaluation at the fitted parameters (see ``target_table``).
+        None if the final solution could not be computed.
+    label : str, optional
+        Label the parameters were saved under, if any.
     method : str
         Calibration method used ('root_scalar', 'root', 'newton', 'minimize',
         'minimize_scalar', or 'least_squares').
@@ -386,6 +445,86 @@ class CalibrationResult:
     method: str = ""
 
     grid_search: Optional[GridSearchResult] = None
+    target_details: Optional[List[Dict[str, Any]]] = None
+    label: Optional[str] = None
+
+    def target_table(self) -> List[Dict[str, Any]]:
+        """
+        One row per scalar target at the fitted parameters.
+
+        Returns
+        -------
+        list of dict
+            Keys ``target`` (row label), ``model``, ``target_value``,
+            ``error`` and ``weight``. ``model`` and ``target_value`` are None
+            for functional targets without ``target_values``.
+        """
+        rows: List[Dict[str, Any]] = []
+        for detail in self.target_details or []:
+            if detail["type"] == "point":
+                rows.append(
+                    {
+                        "target": f"{detail['variable']}[{detail['time']}]",
+                        "model": detail["model_value"],
+                        "target_value": detail["target_value"],
+                        "error": detail["error"],
+                        "weight": detail["weight"],
+                    }
+                )
+                continue
+            errors = detail["errors"]
+            names = detail.get("names") or [
+                f"{detail['description']}[{i}]" for i in range(len(errors))
+            ]
+            targets = detail.get("target_values")
+            for i, error in enumerate(errors):
+                target_value = None if targets is None else targets[i]
+                rows.append(
+                    {
+                        "target": names[i],
+                        "model": (
+                            None if target_value is None else target_value + error
+                        ),
+                        "target_value": target_value,
+                        "error": error,
+                        "weight": detail["weights"][i],
+                    }
+                )
+        return rows
+
+    def summary(self) -> str:
+        """Human-readable report of the fit: status, parameters and targets."""
+
+        def fmt(value: Optional[float]) -> str:
+            return "" if value is None else f"{value:.6g}"
+
+        status = "success" if self.success else "FAILED"
+        header = f"Calibration {self.label}" if self.label else "Calibration"
+        lines = [
+            f"{header}: {status}, residual={self.residual:.3e}, "
+            f"iterations={self.iterations}, method={self.method}"
+        ]
+        if self.message:
+            lines.append(f"  message: {self.message}")
+
+        lines.append("Parameters:")
+        width = max((len(name) for name in self.parameters), default=0)
+        for name, value in self.parameters.items():
+            lines.append(f"  {name:<{width}}  {value:.6g}")
+
+        rows = self.target_table()
+        if rows:
+            lines.append("Targets:")
+            width = max(len(row["target"]) for row in rows)
+            lines.append(
+                f"  {'':<{width}}  {'model':>12}  {'target':>12}  {'error':>12}"
+            )
+            for row in rows:
+                lines.append(
+                    f"  {row['target']:<{width}}  {fmt(row['model']):>12}  "
+                    f"{fmt(row['target_value']):>12}  {fmt(row['error']):>12}"
+                )
+        return "\n".join(lines)
 
     def save(self, label: str, save_dir: Optional[Union[Path, str]] = None) -> Any:
         """
@@ -542,18 +681,9 @@ def _build_param_to_model(
     )
 
     # Build human-readable names
-    param_names: list[str] = []
-    for mp in model_params:
-        param_names.append(mp.name)
-    for rp in regime_params:
-        regime_str = (
-            f"r{rp.regime[0]}"
-            if len(rp.regime) == 1
-            else "r" + "_".join(str(r) for r in rp.regime)
-        )
-        param_names.append(f"regime_{rp.name}_{regime_str}")
-    for sp in shock_params:
-        param_names.append(f"shock_{sp.name}_r{sp.regime}_t{sp.period}")
+    param_names = [
+        calib_param_key(p) for p in chain(model_params, regime_params, shock_params)
+    ]
 
     # Caching closure
     _cache: dict[str, Any] = {
@@ -563,12 +693,12 @@ def _build_param_to_model(
 
     # If no model params, solve the base model once
     if n_mp == 0:
-        # Ensure base model is solved and linearized
-        if not getattr(model, "_linearized", False):
-            with _suppress_solver_output(suppress_solver_output):
-                model.solve_steady(calibrate=calibrate_initial, display=False)
-                model.linearize()
-        _cache["model"] = model
+        # Solve and linearize once, in the requested calibration mode. A model
+        # solved in the other mode is re-solved on a copy, not in place.
+        from .deterministic import prepare_base_model
+
+        with _suppress_solver_output(suppress_solver_output):
+            _cache["model"] = prepare_base_model(model, calibrate=calibrate_initial)
 
     def param_to_model(params: np.ndarray) -> tuple:
         params = np.atleast_1d(params)
@@ -1170,14 +1300,17 @@ def _run_calibration_loop(
     }
 
     # Extract final solution
+    result.label = label
     try:
         final_solution, final_model = solution_fn(result.parameters_array)
+        transformed_solution = _apply_transforms(final_solution)
         if return_solution:
-            result.solution = _apply_transforms(final_solution)
+            result.solution = transformed_solution
             result.model = final_model
         else:
             result.solution = None
             result.model = None
+        result.target_details = _evaluate_targets(targets, transformed_solution)[2]
     except Exception as e:
         logger.error("Error computing final solution: %s", str(e))
         result.solution = None
@@ -1851,12 +1984,25 @@ def _evaluate_targets(
                 weights.extend([1.0] * len(func_errors))
                 func_weights = np.ones(len(func_errors))
 
+            for attr in ("names", "target_values"):
+                value = getattr(target, attr)
+                if value is not None and len(value) != len(func_errors):
+                    raise ValueError(
+                        f"FunctionalTarget {attr} length ({len(value)}) "
+                        f"must match function output length ({len(func_errors)})"
+                    )
             details.append(
                 {
                     "type": "functional",
                     "description": target.description or "FunctionalTarget",
                     "errors": [float(e) for e in func_errors],
                     "weights": [float(w) for w in func_weights],
+                    "names": target.names,
+                    "target_values": (
+                        None
+                        if target.target_values is None
+                        else [float(v) for v in target.target_values]
+                    ),
                 }
             )
 

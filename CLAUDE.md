@@ -69,7 +69,7 @@ Templates live in `src/equilibrium/templates/project_scaffold/`. `cli/scaffold.p
 - `{{PROJECT_NAME}}`, `{{PROJECT_SLUG}}`, `{{PROJECT_ENV}}` are substituted with plain string replacement
 - Lines between `# >>> example` and `# <<< example` are the RBC example (dropped with `--blank`); `# blank: <code>` lines appear only with `--blank`
 
-Generated layout: `main.py` (`CONFIGS` of `RunItem`s per run type), `model.py`, `blocks.py`, `parameters.py`, `specifications.py` (`configure_model` / `configure_experiment`), `fit_specifications.py` + `fit_manager.py`, `constants.py`, `plot_irfs.py`, `plot_deterministic.py` + `plot_utils.py`, `data_manager.py` + `data/`, `Makefile`, `AGENTS.md` (+ `CLAUDE.md` importing it), `README.md`, `.env`, `.gitignore`. `tests/test_scaffold.py` checks rendering and runs the example end to end. Keep the generated example passing `ruff` and `black`.
+Generated layout: `main.py` (`CONFIGS` of `RunItem`s per run type), `model.py`, `blocks.py`, `parameters.py`, `specifications.py` (`configure_model` / `configure_experiment`), `fit_specifications.py` (`FitSpec`s run by `equilibrium.run_fit`), `constants.py`, `plot_irfs.py`, `plot_deterministic.py` + `plot_utils.py`, `data_manager.py` + `data/`, `Makefile`, `AGENTS.md` (+ `CLAUDE.md` importing it), `README.md`, `.env`, `.gitignore`. `tests/test_scaffold.py` checks rendering and runs the example end to end. Keep the generated example passing `ruff` and `black`.
 
 ## Architecture Overview
 
@@ -456,6 +456,35 @@ print(f"Final distance: {result.final_distance}")
 **Target Types**:
 - **`PointTarget`**: Match a variable to a specific value in a regime
 - **`FunctionalTarget`**: Match a custom function of simulation paths
+
+#### Declarative Fits: `FitSpec` and `run_fit`
+
+**Location**: `src/equilibrium/solvers/fitting.py`
+
+`FitSpec` bundles a fit (experiment, horizon per solver, params, targets, options) and validates it on construction; `run_fit` checks it against the model, builds the spec, calls `calibrate`, saves under `fit_label(model, fit, solver)` and prints `result.summary()`:
+
+```python
+from equilibrium import FitSpec, ModelParam, PointTarget, ShockParam, run_fit
+
+fit = FitSpec(
+    name="tfp_fit",
+    experiment="tfp_shock",                    # or a DetSpec / LinearSpec
+    Nt={"deterministic": 100, "linear_sequence": 40},
+    params=[ModelParam("PERS_log_Z_til", 0.95, (0.5, 0.995)),
+            ShockParam("log_Z_til", 0.01, (0.0, 0.05))],
+    targets=[PointTarget("log_y", 1, 1.2), PointTarget("log_y", 9, 0.6)],
+    guess_overrides={"variant": {"PERS_log_Z_til": 0.9}},  # keys: calib_param_key
+    options={"tol": 1e-8, "maxiter": 50},     # checked against calibrate()
+    solver_options={},                         # passed through to the path solver
+)
+result = run_fit(mod, fit, solver="linear_sequence",
+                 build_spec=configure_experiment,  # (exper, *, mod_spec, mod, Nt) -> DetSpec
+                 series_transforms=transforms)
+```
+
+- **Custom objectives**: `FunctionalTarget(func, names=[...], target_values=[...])`; names/values make `result.target_table()` / `summary()` show model vs target.
+- **Custom solution pipelines**: `run_fit(..., solver="custom", solution_builder=model -> PathResult)` with `Nt={"custom": ...}` routes to `calibrate_custom` (`ModelParam` only).
+- Result parameter names come from `calib_param_key` (`shock_<name>_r<regime>_t<period>` for `ShockParam`).
 
 #### Saving and Loading Calibrated Parameters
 

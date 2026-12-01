@@ -60,7 +60,10 @@ def test_kept_irf_aligns_with_linear_sequence(model):
 
     spec = DetSpec()
     spec.add_shock(0, "Z_til", 0, 0.01)
-    path = linear.solve_sequence_linear(spec, model, NT + 1, save_results=False)
+    # Same steady state as the IRF: the model as solved (calibrate=False).
+    path = linear.solve_sequence_linear(
+        spec, model, NT + 1, calibrate_initial=False, save_results=False
+    )
     path = path.splice(T_max=NT + 1)
     dev = path.UX - path.UX[0]
 
@@ -97,6 +100,7 @@ def test_linear_irf_calibration_uses_shifted_time(model):
         solver="linear_irf",
         spec=LinearSpec(shock_name="Z_til", Nt=NT, drop_initial=False),
         tol=1e-8,
+        calibrate_initial=False,
     )
     assert result.success
     assert np.isclose(result.parameters_array[0], 0.01, rtol=1e-4)

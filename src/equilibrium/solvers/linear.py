@@ -15,7 +15,7 @@ from typing import Optional, Sequence, Union
 import numpy as np
 
 from ..utils.io import build_regime_steady_label
-from .deterministic import _save_regime_steady_outputs
+from .deterministic import _save_regime_steady_outputs, prepare_base_model
 
 logger = logging.getLogger(__name__)
 
@@ -107,8 +107,10 @@ def solve_sequence_linear(
         Whether to display steady state results when solving for each regime.
         Default is False to reduce output when solving multiple regimes.
     copy_model : bool, default False
-        If True, operate on a copy of ``mod`` so the original model is not
-        mutated by steady-state or linearization updates.
+        If True, always operate on a copy of ``mod``. Even when False, a model
+        solved with the other ``calibrate`` setting than ``calibrate_initial``
+        is re-solved on a copy, never in place; only an unsolved (or
+        unlinearized) model is solved in place.
     save_regime_steady : bool, default False
         If True, save steady-state snapshots for each regime model using
         deterministic sequence labels.
@@ -166,16 +168,14 @@ def solve_sequence_linear(
             stacklevel=2,
         )
 
-    base_mod = mod.update_copy() if copy_model else mod
-
-    # Ensure the baseline model's steady state is solved and linearized
-    # This is needed for consistency and in case ux_init is None
-    if not base_mod._steady_solved:
-        logger.info("Steady state not found for baseline model, solving...")
-        base_mod.solve_steady(calibrate=calibrate_initial, display=display_steady)
-    if not base_mod._linearized:
-        logger.info("Linear model not found for baseline model, linearizing...")
-        base_mod.linearize()
+    # Steady state and linearization in the requested calibration mode; a
+    # model solved in the other mode is re-solved on a copy, never in place.
+    base_mod = prepare_base_model(
+        mod,
+        calibrate=calibrate_initial,
+        copy_model=copy_model,
+        display=display_steady,
+    )
 
     regime_results = []
     current_mod = base_mod

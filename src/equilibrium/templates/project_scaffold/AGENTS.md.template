@@ -15,8 +15,7 @@ This is a dynamic general-equilibrium model built with [`equilibrium`](https://g
 ├── blocks.py              # Project-specific @model_block components
 ├── parameters.py          # get_params(flags), get_steady_guess(flags, params)
 ├── specifications.py      # configure_model(), configure_experiment()
-├── fit_specifications.py  # FIT_SPECS: parameters + targets for each fit (data only)
-├── fit_manager.py         # run_fit(): FIT_SPECS -> equilibrium.calibrate
+├── fit_specifications.py  # FIT_SPECS: validated FitSpec (params + targets) per fit
 ├── constants.py           # Horizons, plot vars, titles, styles, series transforms
 ├── plot_irfs.py           # Plot saved IRFs (MODEL_GROUPS)
 ├── plot_deterministic.py  # Plot saved paths (numbered PLOT_SPECS)
@@ -41,7 +40,8 @@ main.py: CONFIGS[run_type] = {"runs": [RunItem(model_features, experiments)], "t
          ├─ configure_experiment(exper)     -> DetSpec, exper            (specifications.py)
          ├─ "deterministic"   -> deterministic.solve_sequence(det_spec, mod, Nt_deterministic)
          ├─ "linear_sequence" -> linear.solve_sequence_linear(det_spec, mod, Nt_linear_sequence)
-         └─ "fit_*"           -> fit_manager.run_fit(mod, fit_name, solver_kind)
+         └─ "fit_*"           -> equilibrium.run_fit(mod, FIT_SPECS[name], solver=...,
+                                   build_spec=configure_experiment)
                                    (the experiment entry is a FIT_SPECS key)
 Results are cached under settings.paths (keyed by model and experiment labels);
 plot_irfs.py / plot_deterministic.py load them by label.
@@ -109,10 +109,12 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 - `DetSpec` patterns: `add_shock(regime, shock, period, value)`; `add_regime(r, preset_par_regime={...}, time_regime=t)` for a parameter change at `t`; `DetSpec.from_innovations(innovations, anticipated=False)` for a path of shocks (array, DataFrame or `{shock: series}`; row `t` hits at time `t`).
 - **Information timing:** each regime is solved only when it is reached, so regime changes (parameter changes and per-period regimes) are *surprises*. Shocks at `period > 0` within one regime are *anticipated* by `deterministic.solve_sequence`, but `linear.solve_sequence_linear` treats them as surprises and warns.
 
-### `fit_specifications.py` / `fit_manager.py`
-- `FIT_SPECS[name]` is data: `experiment`, `Nt_by_solver`, `free_params` (`ModelParam`), `shock_params` (`ShockParam`), `point_targets` (`PointTarget(variable, time, value)`), `calibration_options`.
+### `fit_specifications.py`
+- `FIT_SPECS[name]` is an `equilibrium.FitSpec`: `name`, `experiment`, `Nt` (horizon per solver), `params` (`ModelParam`, `ShockParam`), `targets` (`PointTarget(variable, time, value)` or `FunctionalTarget`), optional `guess_overrides` (`{model_label: {param: initial}}`) and `options` (extra `calibrate` arguments). Mistakes (inverted bounds, targets past the horizon, unknown options) fail on import; parameters or variables the model lacks fail before optimizing.
+- `main.py` calls `equilibrium.run_fit`, which builds the `DetSpec` with `configure_experiment`, runs `calibrate`, saves, and prints `result.summary()` (parameters and a model/target/error table).
+- Custom objectives: a `FunctionalTarget(func=solution -> errors, names=[...], target_values=[...])` (names and values make the summary readable). Custom solution pipelines: `run_fit(..., solver="custom", solution_builder=model -> path)` with `Nt={"custom": ...}` (only `ModelParam`s).
 - Targets are evaluated after `constants.series_transforms`. **Timing:** every saved result has the pre-shock state at `t=0` and impact at `t=1` (IRFs are computed with `drop_initial=False` to match deterministic paths).
-- Results are saved under `<model>_<fit>_<solver>`; read them with `read_calibrated_params([...], label=...)`.
+- Results are saved under `fit_label(model, fit, solver)` = `<model>_<fit>_<solver>`; read them with `read_calibrated_params(label)`. Shock sizes are keyed `shock_<shock>_r<regime>_t<period>`. Warm-start a refit with `options={"initialize_from_saved": True}`.
 
 ### `constants.py`
 - `Nt_irf`, `Nt_linear_sequence`, `Nt_deterministic`, `Nt_plot`; `DATA_FILE`.
@@ -172,7 +174,7 @@ Check for a cached steady state with `has_steady_state(label)` (or `mod.has_stea
 - New parameter -> `get_params()` with a comment. New unknown/state -> a guess in `get_steady_guess()` if the default fails.
 - New model feature -> handle in `configure_model()`, add a style in `constants.STYLE_TABLE`, add the `RunItem`(s) in `main.py`.
 - New experiment -> a branch in `configure_experiment()`, then list it in the relevant `RunItem`s.
-- New fit -> an entry in `FIT_SPECS`, then `RunItem(model, ["fit_name"])` under `fit_deterministic`.
+- New fit -> a `FitSpec` in `fit_specifications._FITS`, then `RunItem(model, ["fit_name"])` under `fit_deterministic`.
 - Do not edit generated code; change rules instead.
 
 ## Validation
@@ -186,6 +188,6 @@ Check for a cached steady state with `has_steady_state(label)` (or `mod.has_stea
 
 Patterns used in larger projects, not included here:
 - Time-series fitting (Kalman smoother via `equilibrium.estimation`) to recover shock paths from data, then replaying them as `DetSpec` regimes.
-- `FunctionalTarget`s for regression coefficients or other moments computed from simulated paths.
+- `FunctionalTarget`s for regression coefficients or other moments computed from simulated paths (pass `names` / `target_values` so `result.summary()` shows them).
 - Writing plotted extrema or parameter tables to LaTeX (`write_latex_property_list`, `save_calibrated_params_to_latex`).
 - A `replication/` package and Makefile targets for building a replication archive.

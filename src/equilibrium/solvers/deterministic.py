@@ -813,6 +813,64 @@ def _solve_sparse_internal(
     return UX, dist
 
 
+def prepare_base_model(
+    mod,
+    *,
+    calibrate: bool,
+    linearize: bool = True,
+    copy_model: bool = False,
+    display: bool = False,
+):
+    """
+    Return ``mod`` solved in the requested calibration mode.
+
+    If ``mod`` is already solved with ``calibrate`` (and linearized, when
+    requested) it is returned as is. If it was solved in the other calibration
+    mode, the re-solve happens on a copy (``update_copy`` shares compiled
+    bundles), so the caller's model is never changed. An unsolved model is
+    solved in place unless ``copy_model`` is True.
+
+    Parameters
+    ----------
+    mod : Model
+        Finalized model.
+    calibrate : bool
+        Calibration mode the steady state must be solved in.
+    linearize : bool, default True
+        Also ensure the model is linearized around that steady state.
+    copy_model : bool, default False
+        Always work on a copy, even when solving an unsolved model.
+    display : bool, default False
+        Passed to ``solve_steady``.
+
+    Returns
+    -------
+    Model
+        ``mod`` itself or a solved copy.
+    """
+    base_mod = mod.update_copy() if copy_model else mod
+
+    if base_mod._steady_solved and base_mod._calibrated != calibrate:
+        logger.info(
+            "Model %r was solved with calibrate=%s; re-solving a copy with "
+            "calibrate=%s.",
+            getattr(mod, "label", None),
+            base_mod._calibrated,
+            calibrate,
+        )
+        if base_mod is mod:
+            base_mod = mod.update_copy()
+        base_mod.solve_steady(calibrate=calibrate, display=display)
+    elif not base_mod._steady_solved:
+        logger.info("Steady state not found for baseline model, solving...")
+        base_mod.solve_steady(calibrate=calibrate, display=display)
+
+    if linearize and not base_mod._linearized:
+        logger.info("Linear model not found for baseline model, linearizing...")
+        base_mod.linearize()
+    return base_mod
+
+
 def solve_sequence(
     det_spec,
     mod,
@@ -901,8 +959,10 @@ def solve_sequence(
         is None, uses the default path where label-based loaders expect results.
         Saving overwrites any existing file at the target path.
     copy_model : bool, default False
-        If True, operate on a copy of ``mod`` so the original model is not
-        mutated by steady-state or linearization updates.
+        If True, always operate on a copy of ``mod``. Even when False, a model
+        solved with the other ``calibrate`` setting than ``calibrate_initial``
+        is re-solved on a copy, never in place; only an unsolved (or
+        unlinearized) model is solved in place.
     save_regime_steady : bool, default False
         If True, save steady-state snapshots for each regime model using
         deterministic sequence labels.
@@ -940,26 +1000,15 @@ def solve_sequence(
             f"{len(regime_labels)} != {det_spec.n_regimes}"
         )
 
-    # Optionally work on a copy so callers can reuse the original model without mutation.
-    # update_copy preserves shared JAX bundles to avoid recompilation.
-    base_mod = mod.update_copy() if copy_model else mod
-
-    # Ensure the baseline model's steady state is solved
-    # This is needed because when ux_init is None, we use steady_components
-    if not base_mod._steady_solved:
-        logger.info("Steady state not found for baseline model, solving...")
-        base_mod.solve_steady(calibrate=calibrate_initial, display=display_steady)
-    elif base_mod._calibrated != calibrate_initial:
-        logger.warning(
-            f"Steady state was previously solved with calibrate={base_mod._calibrated}, "
-            f"but calibrate_initial={calibrate_initial} requested. Re-solving..."
-        )
-        base_mod.solve_steady(calibrate=calibrate_initial, display=display_steady)
-
-    # Ensure linearization is done if needed for terminal condition
-    if terminal_condition == "stable" and not base_mod._linearized:
-        logger.info("Linear model not found for baseline model, linearizing...")
-        base_mod.linearize()
+    # Steady state (and linearization, needed for the "stable" terminal
+    # condition and the linear initial guess) in the requested calibration mode.
+    base_mod = prepare_base_model(
+        mod,
+        calibrate=calibrate_initial,
+        linearize=terminal_condition == "stable",
+        copy_model=copy_model,
+        display=display_steady,
+    )
 
     regime_results = []
     current_mod = base_mod

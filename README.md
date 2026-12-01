@@ -164,7 +164,7 @@ The project uses a flat layout organized around run profiles:
 | `blocks.py` | Project-specific `@model_block` components |
 | `parameters.py` | Parameter values and steady-state guesses |
 | `specifications.py` | Feature labels to flags/params (`configure_model`) and to `DetSpec`s (`configure_experiment`) |
-| `fit_specifications.py`, `fit_manager.py` | Parameter fits to targets via `calibrate` |
+| `fit_specifications.py` | Parameter fits to targets (`FitSpec`, run by `equilibrium.run_fit`) |
 | `constants.py` | Horizons, plotted variables, titles, styles, series transforms |
 | `plot_irfs.py`, `plot_deterministic.py`, `plot_utils.py` | Plot saved results (numbered `PLOT_SPECS`) |
 | `data_manager.py`, `data/` | Empirical data for plot overlays |

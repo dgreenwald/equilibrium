@@ -38,10 +38,12 @@ from .solvers.calibration import (  # noqa: E402
     PointTarget,
     RegimeParam,
     ShockParam,
+    calib_param_key,
     calibrate,
     calibrate_custom,
 )
 from .solvers.det_spec import DetSpec  # noqa: E402
+from .solvers.fitting import FitSpec, fit_label, run_fit  # noqa: E402
 from .solvers.linear_spec import LinearSpec  # noqa: E402
 from .solvers.results import (  # noqa: E402
     DeterministicResult,
@@ -122,6 +124,10 @@ __all__: list[str] = [
     "LinearSpec",
     "calibrate",
     "calibrate_custom",
+    "FitSpec",
+    "run_fit",
+    "fit_label",
+    "calib_param_key",
     "CalibrationResult",
     "GridSearchResult",
     "PointTarget",

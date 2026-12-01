@@ -26,7 +26,7 @@ Outputs (cached solutions, results, plots, LaTeX tables) go to the equilibrium d
 | `blocks.py` | Project-specific model blocks |
 | `parameters.py` | Parameter values and steady-state guesses |
 | `specifications.py` | Model variants (`configure_model`) and experiments (`configure_experiment`) |
-| `fit_specifications.py`, `fit_manager.py` | Parameter fits to targets |
+| `fit_specifications.py` | Parameter fits to targets (`FitSpec`, run by `equilibrium.run_fit`) |
 | `constants.py` | Horizons, plotted variables, titles, styles, transforms |
 | `plot_irfs.py`, `plot_deterministic.py`, `plot_utils.py` | Plotting saved results |
 | `data_manager.py`, `data/` | Empirical data for plot overlays |

@@ -221,6 +221,8 @@ class TestCalibrationScalarJustIdentified:
             solver="linear_irf",
             spec=ref_spec,
             tol=1e-6,
+            # The target comes from the model as solved (calibrate=False).
+            calibrate_initial=False,
         )
 
         # Should find the correct shock size
@@ -426,6 +428,8 @@ class TestFunctionalTargetCalibration:
             solver="linear_sequence",
             spec=DetSpec(),
             tol=1e-4,
+            # The 0.84 target is near the steady state as solved (calibrate=False).
+            calibrate_initial=False,
         )
 
         # Should work
