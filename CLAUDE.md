@@ -314,6 +314,15 @@ model.add_block(
 # C_AGENT → C_firm_AGENT → C_firm_h
 ```
 
+### Aggregating Across Agents or Sectors
+
+```python
+mod.aggregate(["K", "inv"], ["U", "C"], weight="share_{index}")  # K = share_U * K_U + share_C * K_C
+mod.aggregate("L", ["U", "C"], value="lab_{index}")              # L = lab_U + lab_C
+```
+
+`equilibrium.blocks.aggregate_block(vars, over, *, value="{var}_{index}", weight=None)` builds the intermediate rules. Templates use `{var}` and `{index}`. `value` may be any expression; leave `{var}` out of it to name a single aggregate differently. Placeholders in `over` survive until `rename`. `Model.aggregate` raises if a rule with an aggregate's name already exists, unless `overwrite=True`.
+
 ### Excluding Variables from Blocks
 
 When you want most of a block but need custom implementations for specific variables:

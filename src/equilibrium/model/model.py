@@ -313,6 +313,57 @@ class Model:
 
         return self
 
+    def aggregate(
+        self,
+        vars: "str | list[str]",
+        over: "str | list[str]",
+        *,
+        value: str = "{var}_{index}",
+        weight: str | None = None,
+        overwrite: bool = False,
+    ):
+        """Define aggregates as (weighted) sums over indexed copies.
+
+        Adds :func:`equilibrium.blocks.aggregate_block` (see there for
+        ``value`` and ``weight``).
+
+        Parameters
+        ----------
+        vars : str or list of str
+            Names of the aggregates to define.
+        over : str or list of str
+            Index values summed over (agents, sectors, ...).
+        value : str, default "{var}_{index}"
+            Template for each term.
+        weight : str, optional
+            Template for each term's weight. Default: an unweighted sum.
+        overwrite : bool, default False
+            Replace existing rules with the same names. Otherwise an existing
+            rule raises ``ValueError``.
+
+        Examples
+        --------
+        >>> mod.aggregate(["K", "inv"], ["U", "C"], weight="share_{index}")  # doctest: +SKIP
+        >>> mod.aggregate("L", firms, value="lab_{index}")  # doctest: +SKIP
+        """
+        from ..blocks.aggregation import aggregate_block
+
+        block = aggregate_block(vars, over, value=value, weight=weight)
+        if not overwrite:
+            new = set(block.rules["intermediate"])
+            clashes = sorted(
+                f"{name} ({category})"
+                for category, rules in self.rules.items()
+                for name in rules
+                if name in new
+            )
+            if clashes:
+                raise ValueError(
+                    f"Rules already exist for {clashes}; pass overwrite=True to "
+                    "replace them"
+                )
+        return self.add_block(block, overwrite=overwrite)
+
     def add_exog(self, var, pers=None, vol=None):
         """
         Adds an exogenous variable to the model.

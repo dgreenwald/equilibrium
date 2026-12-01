@@ -329,10 +329,22 @@ align_data(df, start, *, base=None, deviations=True, n_periods=None,
 - `_get_afs_shifter_path` → `align_data(df, data_date, columns=["afs_shifter"], deviations=False, n_periods=n, ffill=True)`;
 - the 2019 loan offset in `load_overlay_data` stays in the project.
 
-### 16. Small block utilities
+### 16. Small block utilities — **partly done** (`aggregate_block`)
 
-- bank_capital's `partial_sum_block` (an AR(1) partial-sum helper) and the scaffold's `labor_supply_block` are candidates for `equilibrium.blocks`: generic, small, and repeatedly useful.
-- `model.get_agent_type()` (stripping digit suffixes from agent names) suggests `add_block(..., rename=...)` could accept a callable or a pattern for families of agents (`C0`, `C1` → type `C`).
+**Was:** bank_capital's `create_model` loops over firms `["U", "C", "C1", "C2"]`. For each firm it works out the type with `get_agent_type` ("C1" → "C"), copies base parameters and guesses to `{var}_{firm}`, and adds 6–9 blocks with one `rename`. After the loop it writes `var = share_U * var_U + share_C * var_C` by hand for 10 variables.
+
+**Implemented:** `equilibrium.blocks.aggregate_block(vars, over, *, value="{var}_{index}", weight=None)` and `Model.aggregate(..., overwrite=False)`.
+- For each name in `vars`, it adds the intermediate rule `var = w_1 * (v_1) + w_2 * (v_2) + ...`.
+- `value` and `weight` are templates using `{var}` and `{index}`. `value` can be any expression (`"np.exp(log_K_{index})"`), and `weight=None` gives an unweighted sum. Terms that aren't a plain name or number are parenthesized.
+- An aggregate is always named after its `var`. To name it differently, leave `{var}` out of `value`, e.g. `aggregate_block("L", firms, value="lab_{index}")`. That form needs a single name in `vars`, otherwise it raises.
+- Placeholders in `over` (`"AGENT"`) survive until `rename`.
+- `Model.aggregate` raises if a rule with an aggregate's name already exists in any category, unless `overwrite=True`. (Plain `add_block` silently keeps the existing rule.)
+
+**Decided:**
+- **`weight` is a string or `None`.** Numbers are rarely hardcoded and can be written as strings. Irregularly named weights get an alias rule.
+- **No pattern or callable `rename`, and no helpers for agent families** (types, copying parameters to agents). Placeholders are pieces of identifiers, so pattern matching adds risk; the block arguments depend on the agent, so the loop stays in the project anyway; and the remaining lines (`name.rstrip("0123456789")`, a two-line copy loop) are clearer as plain Python. Applying one rename to several blocks already works with `ModelBlock.__add__`: `add_block(b1 + b2 + b3, rename=...)`.
+
+**Deferred:** moving `partial_sum_block` and the scaffold's `labor_supply_block` into `equilibrium.blocks`.
 
 ### 17. Model-label hygiene
 
@@ -364,4 +376,4 @@ align_data(df, start, *, base=None, deviations=True, n_periods=None,
 2. Items 5, 6, 12, 13 (spec/plot conveniences; small API surface).
 3. Item 7 (FitSpec/run_fit), then 8.
 4. Items 9 and 10 (largest reduction in project code).
-5. Item 11, then 14 and 15 (done), 16–17 as needed.
+5. Item 11, then 14, 15 and 16 (done), 17 as needed.
