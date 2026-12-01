@@ -301,19 +301,12 @@ def resolve_overlay_data(
     if hasattr(overlay_data, "columns"):  # DataFrame
         df = overlay_data
         if overlay_date_zero is not None:
-            try:
-                pos = df.index.get_loc(overlay_date_zero)
-            except KeyError:
-                raise KeyError(
-                    f"overlay_date_zero {overlay_date_zero!r} is not in the overlay "
-                    f"index ({df.index[0]} ... {df.index[-1]})"
-                ) from None
-            if not isinstance(pos, (int, np.integer)):
-                raise ValueError(
-                    f"overlay_date_zero {overlay_date_zero!r} matches several "
-                    "rows; give an exact index label"
-                )
-            df = df.iloc[int(pos) :]
+            from ..io.data import _locate_label
+
+            pos = _locate_label(
+                df.index, overlay_date_zero, "overlay_date_zero", "overlay index"
+            )
+            df = df.iloc[pos:]
         columns = {str(c): c for c in df.columns}
         get = lambda col: df[columns[col]].to_numpy(dtype=float)  # noqa: E731
     elif isinstance(overlay_data, Mapping):

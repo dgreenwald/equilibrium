@@ -6,8 +6,8 @@ python plot_deterministic.py                     # DEFAULT_PLOTS
 python plot_deterministic.py --plot-number 2 --plot-number 4
 python plot_deterministic.py --all
 
-Results must exist first (``python main.py --run-type deterministic`` or
-``linear_sequence``). Figures go to ``<plot_dir>/<solver>/<name>/``.
+Results must exist first (``python main.py deterministic``, optionally with
+``--solver linear_sequence``). Figures go to ``<plot_dir>/<solver>/<name>/``.
 """
 
 import argparse

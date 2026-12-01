@@ -155,11 +155,11 @@ equilibrium init my_project --blank
 equilibrium init . --force
 ```
 
-The project uses a flat layout organized around run profiles:
+The project uses a flat layout organized around named batches:
 
 | File | Purpose |
 |---|---|
-| `main.py` | `CONFIGS[run_type]` lists of `RunItem(model_features, experiments)`; `--run-type`, `--main-model`, `--model-spec` |
+| `main.py` | An `equilibrium.runner.Runner` and named `Batch`es (models × experiments → steps); `python main.py <batch>` with `--main`, `--model`, `--exper`, `--solver`, `--dry-run`, `--list` |
 | `model.py` | `create_model(flags, params, ...)`: equations, shocks, blocks |
 | `blocks.py` | Project-specific `@model_block` components |
 | `parameters.py` | Parameter values and steady-state guesses |
@@ -168,11 +168,11 @@ The project uses a flat layout organized around run profiles:
 | `constants.py` | Horizons, plotted variables, titles, styles, series transforms |
 | `plot_irfs.py`, `plot_deterministic.py` | Plot saved results (numbered `FIGURE_SPECS` of `equilibrium.plot.FigureSpec`) |
 | `data_manager.py`, `data/` | Empirical data for plot overlays |
-| `Makefile` | One target per run type, plus `plots`, `all`, `check`, `local` |
+| `Makefile` | `make <batch>` for any batch, plus `list`, `plots`, `all`, `check`, `local` |
 | `AGENTS.md`, `CLAUDE.md` | Workflow and conventions for AI agents and contributors |
 | `README.md`, `.env`, `.gitignore` | Project notes, `EQUILIBRIUM_*` settings, and ignore defaults |
 
-Run types are `steady`, `irfs`, `deterministic`, `linear_sequence`, `fit_deterministic` and `fit_linear_sequence`. The example model (RBC with optional endogenous labor) runs every one of them out of the box.
+The example batches are `steady`, `irfs`, `deterministic` and `fit`; `deterministic` and `fit` take `--solver linear_sequence`. The example model (RBC with optional endogenous labor) runs every one of them out of the box.
 
 ### Environment Variables
 

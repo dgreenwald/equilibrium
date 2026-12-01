@@ -5,7 +5,7 @@ targets beyond the horizon, unknown options), and ``equilibrium.run_fit``
 checks it against the model before optimizing. Fields:
 
 name : str
-    Fit name; ``main.py`` runs it via ``RunItem(model, ["<name>"])``.
+    Fit name; ``main.py`` runs it as an experiment of the ``fit`` batch.
 experiment : str or list of str
     Experiment features passed to ``configure_experiment``.
 Nt : dict

@@ -10,6 +10,6 @@ date,log_y,log_c,log_I
 2000-04-01,1.141,0.706,0.101
 ```
 
-For an overlay, `FigureSpec(..., overlay=True, overlay_date_zero="2000-01-01")` aligns that date with model period 0 (the pre-shock state; impact is period 1). It plots the matching columns (or those mapped by `overlay_aliases={model_var: column}` in `render`) with the same `series_transforms` as the model. With the default transforms, `log_*` series become percent deviations from the `overlay_date_zero` row. For data already in deviations, pass `overlay_series_transforms="no_diff"`.
+For an overlay, `FigureSpec(..., overlay=True, overlay_date_zero="2000-01-01")` aligns that date with model period 0 (the pre-shock state; impact is period 1). It plots the matching columns (or those mapped by `overlay_aliases={model_var: column}` in `render`) with the same `series_transforms` as the model. With the default transforms, `log_*` series become percent deviations from the `overlay_date_zero` row. For data already in deviations, pass `overlay_series_transforms="no_diff"`. `equilibrium.io.align_data(df, start, base=..., columns={model_var: column})` produces such deviations from any base date (and the window `smooth_shocks` expects: `base` = the pre-sample date, `start` = the period after it).
 
 Raw or large source files usually belong outside the repository. Keep only processed, shareable inputs here.

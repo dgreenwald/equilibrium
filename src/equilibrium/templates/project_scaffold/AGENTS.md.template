@@ -10,7 +10,7 @@ This is a dynamic general-equilibrium model built with [`equilibrium`](https://g
 
 ```
 {{PROJECT_NAME}}/
-├── main.py                # Run profiles: CONFIGS[run_type] -> RunItems -> solvers
+├── main.py                # Runner + named batches: models x experiments -> steps
 ├── model.py               # create_model(flags, params, ...) -> finalized Model
 ├── blocks.py              # Project-specific @model_block components
 ├── parameters.py          # get_params(flags), get_steady_guess(flags, params)
@@ -21,7 +21,7 @@ This is a dynamic general-equilibrium model built with [`equilibrium`](https://g
 ├── plot_deterministic.py  # Plot saved paths (numbered FIGURE_SPECS)
 ├── data_manager.py        # Load empirical data (plot overlays)
 ├── data/                  # Project data (see data/README.md)
-├── Makefile               # One target per run type, plots, check, local runs
+├── Makefile               # `make <batch>`, plots, check, local runs
 ├── .env                   # EQUILIBRIUM_* settings (output directory, logging)
 └── AGENTS.md / CLAUDE.md  # This file
 ```
@@ -29,51 +29,57 @@ This is a dynamic general-equilibrium model built with [`equilibrium`](https://g
 ## Data Flow
 
 ```
-main.py: CONFIGS[run_type] = {"runs": [RunItem(model_features, experiments)], "tasks": [...]}
+main.py: batches(main) -> {"name": Batch(models=[...], experiments=[...], steps=[...])}
+    │   runner = Runner(create_model=..., configure_model=..., configure_experiment=...,
+    │                   fits=FIT_SPECS, horizons=..., step_options=...)
     │
+    for each model (a RunItem: model features + experiments):
     ├─ configure_model(model_features)      -> flags, params, mod_spec   (specifications.py)
-    ├─ create_model(flags, params, label=mod_spec.label)                   (model.py)
-    ├─ "steady"  -> mod.solve_steady(calibrate=True, save=True, ...)
-    ├─ "irfs"    -> mod.linearize(); mod.compute_linear_irfs(Nt_irf, drop_initial=False)
-    └─ for each experiment:
-         ├─ configure_experiment(exper)     -> DetSpec, exper            (specifications.py)
-         ├─ "deterministic"   -> deterministic.solve_sequence(det_spec, mod, Nt_deterministic)
-         ├─ "linear_sequence" -> linear.solve_sequence_linear(det_spec, mod, Nt_linear_sequence)
-         └─ "fit_*"           -> equilibrium.run_fit(mod, FIT_SPECS[name], solver=...,
-                                   build_spec=configure_experiment)
-                                   (the experiment entry is a FIT_SPECS key)
+    ├─ create_model(flags, params, label=mod_spec.label, fallback_labels=...)  (model.py)
+    └─ each step, in order (per-model steps once, per-experiment steps per experiment):
+         ├─ "steady" -> mod.solve_steady(calibrate=True, save=True, ...)
+         ├─ "irfs"   -> mod.linearize(); mod.compute_linear_irfs(Nt_irf, drop_initial=False)
+         ├─ "solve"  -> configure_experiment(exper) -> DetSpec              (specifications.py)
+         │              deterministic.solve_sequence or linear.solve_sequence_linear (--solver)
+         └─ "fit"    -> equilibrium.run_fit(mod, FIT_SPECS[exper], solver=...,
+                          build_spec=configure_experiment)  (the experiment is a FIT_SPECS key)
 Results are cached under settings.paths (keyed by model and experiment labels);
 plot_irfs.py / plot_deterministic.py load them by label.
 ```
 
-## Run Types
+## Batches
 
-| Run type | Tasks | Output |
+| Batch | Steps | Output |
 |---|---|---|
 | `steady` | steady state (+ calibration) | cached steady state, `plots/tex/<label>_*.tex` |
 | `irfs` | steady, linearize, IRFs | cached IRFs (plot with `plot_irfs.py`) |
-| `deterministic` | steady, nonlinear transition paths | sequence results (`solver="deterministic"` in plots) |
-| `linear_sequence` | steady, linear transition paths | linear-sequence results |
-| `fit_deterministic` | calibrate `FIT_SPECS[...]` with the nonlinear solver | calibrated params, label `<model>_<fit>_deterministic` |
-| `fit_linear_sequence` | same, linear solver (fast) | label `<model>_<fit>_linear_sequence` |
+| `deterministic` | steady, transition paths per experiment | sequence results; `--solver linear_sequence` for linear paths |
+| `fit` | calibrate `FIT_SPECS[...]` | calibrated params, label `<model>_<fit>_<solver>`; `--solver linear_sequence` is fast |
 
-`linear_sequence` and `fit_linear_sequence` reuse the run lists of `deterministic` and `fit_deterministic`.
+The solver for `solve` and `fit` steps comes from `--solver`, then `Batch(solver=...)`, then `"deterministic"`.
 
 ## Commands
 
 ```bash
-python main.py                                   # RUN_TYPE set at the top of main.py
-python main.py --run-type irfs                   # choose a profile
-python main.py --run-type irfs --main-model baseline labor   # change MAIN_MODEL
-python main.py --run-type steady --model-spec "baseline high_gam"  # one exact model (repeatable)
-python -i main.py --run-type steady              # interactive inspection afterwards
+python main.py                                   # DEFAULT_BATCH set at the top of main.py
+python main.py irfs                              # choose a batch (--run-type irfs also works)
+python main.py irfs --main baseline labor        # change the main model
+python main.py steady --model "baseline high_gam"   # run this model instead (repeatable)
+python main.py deterministic --exper tfp_path    # run this experiment instead (repeatable)
+python main.py deterministic --solver linear_sequence
+python main.py deterministic --dry-run           # show models x experiments x steps
+python main.py --list                            # list batches (* = default)
+python main.py irfs --continue-on-error          # keep going past failed models
+python -i main.py steady                         # inspect afterwards: report["baseline"].mod
 
-make steady | irfs | deterministic | linear_sequence | fit_deterministic | fit_linear_sequence
+make steady | irfs | deterministic | fit         # any batch name is a make target
 make irfs MAIN_MODEL="baseline labor"
+make deterministic SOLVER=linear_sequence
+make list
 make plots              # plot_irfs.py + plot_deterministic.py
 make all                # solve everything, then plot
 make check              # py_compile every script
-make local RUN_TYPE=irfs   # outputs to ./local_data instead of the shared data dir
+make local BATCH=irfs   # outputs to ./local_data instead of the shared data dir
 
 python plot_deterministic.py --plot-number 2     # one numbered figure; --all for every figure
 ```
@@ -81,11 +87,12 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 ## File Roles
 
 ### `main.py`
-- `RUN_TYPE` and `MAIN_MODEL` defaults at the top; `build_configs(main_model)` returns the `CONFIGS` dict. Variants are written as `main + "feature"` (with `main = ModSpec(MAIN_MODEL)`), so switching the main model updates every profile.
-- `RunItem(features, experiments)` (from `equilibrium`) normalizes both into `ModSpec`s; `item.mod_spec.label` is the model label (`"baseline_labor"`).
+- `DEFAULT_BATCH` and `DEFAULT_MAIN` at the top; `batches(main)` returns `{name: Batch(...)}`. Variants are written as `main + "feature"` (`main` is a `ModSpec`), so switching the main model updates every batch.
+- `Batch(models=[...], experiments=[...], steps=[...], solver=None, description="")`: bare model specs get the batch's `experiments`; a `RunItem(features, experiments)` keeps its own. `--model` replaces the models and keeps the batch's experiments. `Experiment(features, label=None, **kwargs)` passes `kwargs` to `configure_experiment` (via the `solve` and `fit` steps); results are saved by label, so experiments that differ only in arguments need distinct labels (the runner raises otherwise).
+- Steps run in list order: built-in names (`"steady"`, `"irfs"`, `"solve"`, `"fit"`), functions `step(ctx, **options)`, or `Step(name_or_func, **options)` to bind options for one use. `Runner(step_options={"steady": {...}})` sets options for every batch. Mark a function with `@experiment_step` (from `equilibrium.runner`) to run it once per experiment; otherwise it runs once per model. `@runner.step` registers a function so batches can name it as a string.
+- The step context `ctx` has `mod`, `mod_spec`, `item`, `exper` (per-experiment steps; `ctx.exper.kwargs` for an `Experiment`), `solver`, `main`, `args`, and `results` (earlier steps' return values: `results["steady"]`, `results["solve"][exper_label]`).
 - `ModSpec` arithmetic returns new specs: `spec + "labor"`, `spec + ["a", "b"]`, `spec - "no_mtm"` (also `spec.plus(...)` / `spec.without(...)`). Queries: `"x" in spec`, `spec.has_any(...)`, `spec.has_all(...)`, `spec.only_one_of(...)` (raises if several are present). `ModSpec.coerce(x)` accepts a str, list or ModSpec. Specs compare and hash by their feature list.
-- `INIT_FROM` maps a model label to a list of labels whose cached steady states seed it when it has no cache of its own; `MAIN_MODEL` is always appended. These are passed to `create_model(..., fallback_labels=...)`, so `solve_steady` handles the seeding: own cache first, then fallbacks, then `steady_guess`. Each solve prints which source it started from.
-- `DEFAULT_EXPERIMENTS[run_type]` supplies experiments for `--model-spec` runs.
+- `INIT_FROM` maps a model label to a list of labels whose cached steady states seed it when it has no cache of its own; the main model is always appended. The runner passes these to `create_model(..., fallback_labels=...)`, so `solve_steady` handles the seeding: own cache first, then fallbacks, then `steady_guess`. Each solve prints which source it started from. (`init_from` may also be a function `mod_spec -> list of labels`.)
 - A failed steady-state solve raises `SteadyStateError`, listing the initial guesses tried and the equations with the largest residuals (pass `raise_on_failure=False` to `solve_steady` to inspect `mod.res_steady` instead).
 
 ### `model.py`
@@ -110,7 +117,7 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 
 ### `fit_specifications.py`
 - `FIT_SPECS[name]` is an `equilibrium.FitSpec`: `name`, `experiment`, `Nt` (horizon per solver), `params` (`ModelParam`, `ShockParam`), `targets` (`PointTarget(variable, time, value)` or `FunctionalTarget`), optional `guess_overrides` (`{model_label: {param: initial}}`) and `options` (extra `calibrate` arguments). Mistakes (inverted bounds, targets past the horizon, unknown options) fail on import; parameters or variables the model lacks fail before optimizing.
-- `main.py` calls `equilibrium.run_fit`, which builds the `DetSpec` with `configure_experiment`, runs `calibrate`, saves, and prints `result.summary()` (parameters and a model/target/error table).
+- The `fit` step calls `equilibrium.run_fit`, which builds the `DetSpec` with `configure_experiment`, runs `calibrate`, saves, and prints `result.summary()` (parameters and a model/target/error table).
 - Custom objectives: a `FunctionalTarget(func=solution -> errors, names=[...], target_values=[...])` (names and values make the summary readable). Custom solution pipelines: `run_fit(..., solver="custom", solution_builder=model -> path)` with `Nt={"custom": ...}` (only `ModelParam`s).
 - Targets are evaluated after `constants.series_transforms`. **Timing:** every saved result has the pre-shock state at `t=0` and impact at `t=1` (IRFs are computed with `drop_initial=False` to match deterministic paths).
 - Results are saved under `fit_label(model, fit, solver)` = `<model>_<fit>_<solver>`; read them with `read_calibrated_params(label, names=[...])` (e.g. in `get_params`, before variant overrides). Shock sizes are keyed `shock_<shock>_r<regime>_t<period>`. Warm-start a refit with `options={"initialize_from_saved": True}` (add `"load_label": [other_label, ...]` to start a new fit from a related one).
@@ -171,16 +178,16 @@ Check for a cached steady state with `has_steady_state(label)` (or `mod.has_stea
 
 - PEP 8 / Black (88 columns); type hints on function signatures.
 - New parameter -> `get_params()` with a comment. New unknown/state -> a guess in `get_steady_guess()` if the default fails.
-- New model feature -> handle in `configure_model()`, add a style in `constants.STYLE_TABLE`, add the `RunItem`(s) in `main.py`.
-- New experiment -> a branch in `configure_experiment()`, then list it in the relevant `RunItem`s.
-- New fit -> a `FitSpec` in `fit_specifications._FITS`, then `RunItem(model, ["fit_name"])` under `fit_deterministic`.
+- New model feature -> handle in `configure_model()`, add a style in `constants.STYLE_TABLE`, add the model to the relevant batches in `main.py`.
+- New experiment -> a branch in `configure_experiment()`, then list it in the relevant batches (`experiments=[...]` or a `RunItem`).
+- New fit -> a `FitSpec` in `fit_specifications._FITS`, then add its name to `experiments` of the `fit` batch.
 - Do not edit generated code; change rules instead.
 
 ## Validation
 
-- After model edits: `python main.py --run-type steady` must converge (it raises otherwise). Check that calibrated parameters are sensible (e.g. `bet < 1`).
+- After model edits: `python main.py steady` must converge (it raises otherwise). Check that calibrated parameters are sensible (e.g. `bet < 1`).
 - `make check` for syntax/import errors across scripts.
-- `python main.py --run-type irfs` then `python plot_irfs.py` for a quick look at dynamics. `linear_sequence` vs `deterministic` results should agree for small shocks.
+- `python main.py irfs` then `python plot_irfs.py` for a quick look at dynamics. `deterministic` results with `--solver linear_sequence` and without should agree for small shocks.
 - Use `make local` (or `EQUILIBRIUM_PATHS__DATA_DIR=...`) for throwaway runs that should not touch the shared output directory.
 
 ## Growing the Project

@@ -61,7 +61,7 @@ equilibrium init my_project --blank    # same structure, empty model
 equilibrium init . --force             # add missing scaffold files, never overwrite
 
 cd my_project
-make steady irfs deterministic plots   # or: python main.py --run-type <type>
+make steady irfs deterministic plots   # or: python main.py <batch>
 ```
 
 Templates live in `src/equilibrium/templates/project_scaffold/`. `cli/scaffold.py` renders **every** `*.template` file there (recursively), so adding a file needs no code change:
@@ -69,7 +69,7 @@ Templates live in `src/equilibrium/templates/project_scaffold/`. `cli/scaffold.p
 - `{{PROJECT_NAME}}`, `{{PROJECT_SLUG}}`, `{{PROJECT_ENV}}` are substituted with plain string replacement
 - Lines between `# >>> example` and `# <<< example` are the RBC example (dropped with `--blank`); `# blank: <code>` lines appear only with `--blank`
 
-Generated layout: `main.py` (`CONFIGS` of `RunItem`s per run type), `model.py`, `blocks.py`, `parameters.py`, `specifications.py` (`configure_model` / `configure_experiment`), `fit_specifications.py` (`FitSpec`s run by `equilibrium.run_fit`), `constants.py`, `plot_irfs.py`, `plot_deterministic.py` (`FigureSpec`s), `data_manager.py` + `data/`, `Makefile`, `AGENTS.md` (+ `CLAUDE.md` importing it), `README.md`, `.env`, `.gitignore`. `tests/test_scaffold.py` checks rendering and runs the example end to end. Keep the generated example passing `ruff` and `black`.
+Generated layout: `main.py` (an `equilibrium.runner.Runner` plus named `Batch`es of models, experiments and steps), `model.py`, `blocks.py`, `parameters.py`, `specifications.py` (`configure_model` / `configure_experiment`), `fit_specifications.py` (`FitSpec`s run by `equilibrium.run_fit`), `constants.py`, `plot_irfs.py`, `plot_deterministic.py` (`FigureSpec`s), `data_manager.py` + `data/`, `Makefile`, `AGENTS.md` (+ `CLAUDE.md` importing it), `README.md`, `.env`, `.gitignore`. `tests/test_scaffold.py` checks rendering and runs the example end to end. Keep the generated example passing `ruff` and `black`.
 
 ## Architecture Overview
 
@@ -486,9 +486,42 @@ result = run_fit(mod, fit, solver="linear_sequence",
 - **Custom solution pipelines**: `run_fit(..., solver="custom", solution_builder=model -> PathResult)` with `Nt={"custom": ...}` routes to `calibrate_custom` (`ModelParam` only).
 - Result parameter names come from `calib_param_key` (`shock_<name>_r<regime>_t<period>` for `ShockParam`).
 
+#### Batch Runner (`equilibrium.runner`)
+
+Project entry points (the scaffold's `main.py`) are a `Runner` plus named `Batch`es:
+
+```python
+from equilibrium.runner import Batch, Experiment, Runner, RunItem, Step, experiment_step
+
+runner = Runner(create_model=create_model, configure_model=configure_model,
+                configure_experiment=configure_experiment, fits=FIT_SPECS,
+                init_from={"a_b": ["a"]}, horizons={"irfs": 20, "deterministic": 100},
+                step_options={"steady": {"save_tex": True}})
+
+@experiment_step              # once per experiment (ctx.exper); plain steps run once per model
+def report(ctx, *, scale=1): ...
+
+@runner.batches(default="irfs", main=["baseline"])
+def batches(main):
+    return {"irfs": Batch(models=[main, main + "labor"], steps=["steady", "irfs"]),
+            "det": Batch(models=[main, RunItem(main + "x", ["e2"])], experiments=["e1"],
+                         steps=["steady", "solve", Step(report, scale=2)])}
+
+report = runner.cli()   # python main.py det --solver linear_sequence --dry-run
+```
+
+- Built-in steps: `"steady"`, `"irfs"`, `"solve"` (per experiment; `deterministic` or `linear_sequence`), `"fit"` (per experiment; `run_fit(fits[exper])`). Options merge: built-in defaults < `step_options` < `Step(...)`.
+- Bare model specs get `Batch.experiments`; `RunItem`s keep their own. `Experiment(features, label=None, **kwargs)` (a `ModSpec` subclass) passes `kwargs` to `configure_experiment`; one model running two different experiments under one label raises at planning time.
+- CLI: `--main`, `--model` (replaces models, keeps experiments), `--exper`, `--solver`, `--list`, `--dry-run`, `--continue-on-error`, `--run-type` (alias), plus `runner.add_argument(...)`.
+- `ctx` holds `mod`, `mod_spec`, `item`, `exper`, `solver`, `main`, `args`, `results`. `runner.run(...)` is the programmatic equivalent and returns a `RunReport`.
+
 #### Kalman-Smoothed Shocks
 
 `equilibrium.estimation.smooth_shocks(mod, data, observables={model_var: data_col}, active_shocks=[...], initial="steady_state")` returns `SmoothedShocks`: `.result` (a `DeterministicResult` in levels), `.innovations` (row t hits result row t+1; row 0 is the initial state), `.log_like`, `.replay_spec()` (a `DetSpec` that reproduces the path), and `.save(label)` / `SmoothedShocks.load(model_label, label)`. Inactive shocks get zero variance without modifying `mod`; `mod.with_active_shocks(shocks)` makes a re-solved copy when a model is needed.
+
+#### Aligning Data
+
+`equilibrium.io.read_dated_csv(path, date_col=None, required=(), sort=False)` reads a date-indexed CSV and checks required columns, duplicate dates and sort order. `align_data(df, start, base=None, deviations=True, n_periods=None, columns={model_var: data_col}, ffill=False)` selects and renames columns, subtracts the `base` row (default `start`; it may come before `start`), and keeps rows from `start`. For overlays, `start` is the date matching path row 0; plot with `overlay_series_transforms="no_diff"`. For `smooth_shocks(initial="steady_state")`, use `base` = the pre-sample date and `start` = the next period. Model-specific formulas (logs, ratios) stay in project code.
 
 #### Saving and Loading Calibrated Parameters
 

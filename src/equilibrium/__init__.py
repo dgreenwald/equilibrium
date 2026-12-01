@@ -20,7 +20,13 @@ from .estimation import (  # noqa: E402
     estimate,
     load_estimation,
 )
-from .io import load_results, resolve_output_path, save_results  # noqa: E402
+from .io import (  # noqa: E402
+    align_data,
+    load_results,
+    read_dated_csv,
+    resolve_output_path,
+    save_results,
+)
 from .model import LinearModel, Model, SteadyStateError  # noqa: E402
 from .modspec import ModSpec  # noqa: E402
 from .plot.plot import (  # noqa: E402
@@ -97,6 +103,8 @@ __all__: list[str] = [
     "resolve_output_path",
     "save_results",
     "load_results",
+    "align_data",
+    "read_dated_csv",
     "build_regime_steady_label",
     "has_steady_state",
     "read_steady_value",

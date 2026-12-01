@@ -8,20 +8,20 @@ A dynamic general-equilibrium model built with [equilibrium](https://github.com/
 make steady          # solve (and calibrate) steady states
 make irfs            # linearize and compute impulse responses
 make deterministic   # nonlinear transition paths
-make linear_sequence # linear transition paths
-make fit_linear_sequence   # fit parameters to targets (fast, linear solver)
+make deterministic SOLVER=linear_sequence   # linear transition paths
+make fit SOLVER=linear_sequence             # fit parameters to targets (fast)
 make plots           # plot IRFs and transition paths
 ```
 
-Each target runs `python main.py --run-type <name>`. Choose the main model with `make irfs MAIN_MODEL="baseline labor"`, or run one exact model with `python main.py --run-type steady --model-spec "baseline high_gam"`.
+Each target runs a batch defined in `main.py`: `make irfs` is `python main.py irfs`, and `make list` shows them all. Choose the main model with `make irfs MAIN_MODEL="baseline labor"`, run one exact model with `python main.py steady --model "baseline high_gam"`, and preview a batch with `python main.py deterministic --dry-run`.
 
-Outputs (cached solutions, results, plots, LaTeX tables) go to the equilibrium data directory, which is set by `EQUILIBRIUM_PATHS__DATA_DIR` in `.env`. Use `make local RUN_TYPE=...` to write to `./local_data` instead.
+Outputs (cached solutions, results, plots, LaTeX tables) go to the equilibrium data directory, which is set by `EQUILIBRIUM_PATHS__DATA_DIR` in `.env`. Use `make local BATCH=...` to write to `./local_data` instead.
 
 ## Layout
 
 | File | Purpose |
 |---|---|
-| `main.py` | Run profiles (`CONFIGS`) and the solve loop |
+| `main.py` | Named batches of models and experiments, and the steps to run (`equilibrium.runner`) |
 | `model.py` | `create_model()`: equations, shocks, blocks |
 | `blocks.py` | Project-specific model blocks |
 | `parameters.py` | Parameter values and steady-state guesses |

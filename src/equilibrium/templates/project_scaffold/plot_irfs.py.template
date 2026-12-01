@@ -1,6 +1,6 @@
 """Plot saved linear impulse responses.
 
-Run ``python main.py --run-type irfs`` first; each group below is drawn on
+Run ``python main.py irfs`` first; each group below is drawn on
 shared panels (one figure set per shock).
 """
 

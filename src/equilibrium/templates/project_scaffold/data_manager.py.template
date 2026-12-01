@@ -9,17 +9,17 @@ from ``constants.DATA_FILE`` (override with the ``{{PROJECT_ENV}}_DATA_FILE``
 environment variable).
 """
 
+from equilibrium.io import read_dated_csv
+
 import constants as K
 
 
 def load_data():
     """Return the project data as a ``pandas.DataFrame`` indexed by date."""
-    import pandas as pd  # optional dependency: pip install equilibrium[dataframe]
-
     if not K.DATA_FILE.exists():
         raise FileNotFoundError(
             f"Data file not found: {K.DATA_FILE}. See data/README.md for the "
             "expected format, or set {{PROJECT_ENV}}_DATA_FILE."
         )
-    return pd.read_csv(K.DATA_FILE, index_col=0, parse_dates=True).sort_index()
-
+    # Needs pandas: pip install equilibrium[dataframe]
+    return read_dated_csv(K.DATA_FILE, sort=True)

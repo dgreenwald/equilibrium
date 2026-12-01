@@ -98,9 +98,7 @@ def test_fallback_backups_load_fallback_label(base_model, monkeypatch):
     calls = []
 
     def only_fallback_backup_succeeds(**kwargs):
-        calls.append(
-            (kwargs["initial_guess_from_label"], kwargs["backup_to_use"])
-        )
+        calls.append((kwargs["initial_guess_from_label"], kwargs["backup_to_use"]))
         ok = real_attempt(**kwargs)
         return ok and kwargs["initial_guess_from_label"] == "fb_base"
 

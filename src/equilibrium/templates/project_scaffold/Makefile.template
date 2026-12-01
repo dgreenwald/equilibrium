@@ -1,31 +1,38 @@
 # Makefile for {{PROJECT_NAME}}
 #
-#   make steady                       solve steady states for CONFIGS["steady"]
+#   make steady                       run a batch from main.py (any batch name works)
 #   make irfs MAIN_MODEL="baseline labor"
+#   make deterministic SOLVER=linear_sequence
+#   make list                         list the batches defined in main.py
 #   make all                          full pipeline: solve everything, then plot
-#   make local RUN_TYPE=irfs          run with outputs in ./local_data (no shared dir)
+#   make local BATCH=irfs             run with outputs in ./local_data (no shared dir)
 
 PYTHON ?= python
-RUN_TYPE ?= steady
+BATCH ?=
 MAIN_MODEL ?=
-MAIN_MODEL_ARG = $(if $(strip $(MAIN_MODEL)),--main-model $(MAIN_MODEL),)
+SOLVER ?=
+RUN_ARGS = $(if $(strip $(MAIN_MODEL)),--main $(MAIN_MODEL),) \
+	$(if $(strip $(SOLVER)),--solver $(SOLVER),)
 LOCAL_DATA_DIR := $(CURDIR)/local_data
 
-RUN_TYPES := steady irfs deterministic linear_sequence fit_deterministic fit_linear_sequence
-
-.PHONY: run all solve plots plots-irfs plots-deterministic check local local-data $(RUN_TYPES)
+.PHONY: run list all solve plots plots-irfs plots-deterministic check local local-data
 
 run:
-	$(PYTHON) main.py --run-type $(RUN_TYPE) $(MAIN_MODEL_ARG)
+	$(PYTHON) main.py $(BATCH) $(RUN_ARGS)
 
-$(RUN_TYPES):
-	$(PYTHON) main.py --run-type $@ $(MAIN_MODEL_ARG)
+list:
+	$(PYTHON) main.py --list
+
+# Any other target is a batch name: `make irfs` runs `python main.py irfs`.
+# main.py rejects unknown names and lists the available batches.
+.DEFAULT:
+	$(PYTHON) main.py $@ $(RUN_ARGS)
 
 solve:
-	$(MAKE) steady
-	$(MAKE) irfs
-	$(MAKE) deterministic
-	$(MAKE) linear_sequence
+	$(PYTHON) main.py steady $(RUN_ARGS)
+	$(PYTHON) main.py irfs $(RUN_ARGS)
+	$(PYTHON) main.py deterministic $(RUN_ARGS)
+	$(PYTHON) main.py deterministic --solver linear_sequence $(if $(strip $(MAIN_MODEL)),--main $(MAIN_MODEL),)
 
 plots-irfs:
 	$(PYTHON) plot_irfs.py
@@ -45,4 +52,4 @@ local-data:
 	mkdir -p $(LOCAL_DATA_DIR)
 
 local: local-data
-	EQUILIBRIUM_PATHS__DATA_DIR=$(LOCAL_DATA_DIR) $(PYTHON) main.py --run-type $(RUN_TYPE) $(MAIN_MODEL_ARG)
+	EQUILIBRIUM_PATHS__DATA_DIR=$(LOCAL_DATA_DIR) $(PYTHON) main.py $(BATCH) $(RUN_ARGS)

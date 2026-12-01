@@ -271,22 +271,63 @@ mod.with_active_shocks(shocks)   # copy with other VOL_* = 0, re-solved like mod
 
 ## P3 — Conveniences and optional structure
 
-### 14. A generic runner (optional)
+### 14. A generic runner — **done** (`equilibrium.runner`)
 
-**Today:** The scaffold's `main.py` and bank_capital's `main.py` share the same loop:
-1. `configure_model` → `create_model`;
-2. steady (seeded) → IRFs → per-experiment `configure_experiment` → solver or fit;
-3. explicit `--model-spec` handling and derived `linear_*` run types.
+**Was:** The scaffold's `main.py` and bank_capital's `main.py` shared the same loop (`configure_model` → `create_model` → steady → IRFs → per-experiment `configure_experiment` → solver or fit) plus ~50 lines of `argparse`. Run types mixed two choices (which runs, which solver), so `linear_sequence` / `fit_linear_sequence` were copies of other entries; tasks were strings interpreted by `if` branches (`"fit_"` prefix parsing, `continue` after fits), so every new task (bank_capital's `fit_time_series`, `active_shocks`) meant editing the loop in several places; `--model-spec` needed a separate `DEFAULT_EXPERIMENTS` table.
 
-**Proposal:** `equilibrium.runner.run(configs, run_type, *, create_model, configure_model, configure_experiment, fits=None, horizons=...)` plus `equilibrium.runner.cli(...)`, which adds the standard `--run-type/--main-model/--model-spec` arguments.
+**Now:** `Runner(create_model=, configure_model=, configure_experiment=, fits=, init_from=, horizons=, series_transforms=, step_options=)` with named batches:
 
-**Trade-off:** `main.py` is the file users read and edit most, and its explicit loop is easy to customize (bank_capital's `fit_time_series` and `active_shocks` additions). I'd recommend this only if it stays a thin helper that projects can bypass, and keep the explicit loop in the scaffold until the API settles.
+- `Batch(models=[...], steps=[...], experiments=None, solver=None, description="")`. Bare model specs get `experiments`; a `RunItem` keeps its own.
+- `Experiment(features, label=None, **kwargs)`, a `ModSpec` subclass, passes `kwargs` to `configure_experiment` (via `solve` and `fit`). Arguments change results, which are saved by label, so a model running two different experiments under one label raises at planning time.
+- Steps are built-in names (`"steady"`, `"irfs"`, `"solve"`, `"fit"`), names registered with `@runner.step`, or functions `step(ctx, **options)`. `@experiment_step` marks a step that runs once per experiment. `Step(name_or_func, **options)` binds options; `Runner(step_options=...)` sets project-wide defaults. Unknown steps, batches and fits fail before anything runs.
+- `ctx` (`RunContext`): `mod`, `mod_spec`, `item`, `exper`, `solver`, `main`, `args`, `results`.
+- `runner.cli()`: positional batch (`--run-type` alias), `--main`, `--model` (replaces models, keeps the batch's experiments), `--exper`, `--solver` (replaces the derived `linear_*` run types), `--list`, `--dry-run`, `--continue-on-error`, plus `runner.add_argument(...)` for project options. `runner.run(...)` is the programmatic form.
+- `init_from` is a dict or a function `mod_spec -> labels`; the main model is appended (`fallback_to_main=True`).
 
-### 15. Data alignment helper
+Decisions: per-experiment steps are marked with a decorator rather than a `Step` option (it is a property of the function); no factories (`"irfs"`, not `irfs()`); no tuple form for options; no batch-level `step_options`; no `model_kwargs` (build-time variations such as bank_capital's `active_shocks` use `mod.with_active_shocks(...)` inside the step); no `experiment_kwargs(ctx)` hook (it existed only for bank_capital's `--fit-source`; `Experiment` covers the generic need, and `Step` options, which say *how* to compute, stay separate from `Experiment` arguments, which change *what* is computed).
 
-**Today:** bank_capital's `process_irf_data` / `load_observable_data` and the scaffold's `load_overlay_data` all slice a date-indexed DataFrame from a start date, normalize relative to a base date, and map data columns to model names.
+**Scaffold:** `main.py` is the `Runner`, `INIT_FROM`, and a `batches(main)` function; batches are `steady`, `irfs`, `deterministic`, `fit` (`--solver linear_sequence` for linear runs). The `Makefile` runs any batch name through a `.DEFAULT` rule (`make irfs`, `make deterministic SOLVER=linear_sequence`) and adds `make list`, so it no longer repeats the run-type list. Plotting scripts are unchanged.
 
-**Proposal:** `equilibrium.io.align_data(df, start, n_periods=None, base=None, columns_map=None, log_cols=())`. It returns a frame aligned to model period 0 and feeds both overlays (item 10) and `smooth_shocks` (item 9). pandas is already an optional dependency (`equilibrium[dataframe]`).
+**bank_capital:** not migrated yet. A mockup of its `main.py` in the new format maps `beta_fit` and `fit_time_series` to custom `@experiment_step`s, `RunItem.metadata["time_series_fit_source"]` to `Experiment(..., time_series_fit_source=main)` (dropping `--fit-source`), and the `capital_structure` seeding rule to an `init_from` function.
+
+### 15. Data alignment helper — **done** (`equilibrium.io`)
+
+**Was:** bank_capital's `data_manager.py` and the scaffold's `load_data` repeated the same pandas steps around their model-specific formulas:
+- `load_irf_data` read the CSV into a date index, then checked for required columns, duplicate dates and sort order. The scaffold only did `read_csv(...).sort_index()`.
+- `process_irf_data` ended with `df - df.loc[base_date]` and then `.loc[data_date:]`, and `compute_rate_shocks` repeated `x - x.loc["2021-01-01"]`.
+- `load_observable_data` and `load_overlay_data` selected and renamed columns, each with its own missing-column error.
+- `_get_afs_shifter_path` took exactly `n_periods` rows from a date and forward-filled gaps with a warning.
+
+**Implemented** (`io/data.py`, exported from `equilibrium` and `equilibrium.io`):
+```python
+read_dated_csv(path, *, date_col=None, required=(), sort=False)
+align_data(df, start, *, base=None, deviations=True, n_periods=None,
+           columns=None, ffill=False)
+```
+- **`read_dated_csv`** uses the first column as dates unless `date_col` is given. It raises on a missing file, missing `required` columns or duplicate dates. Unsorted dates raise unless `sort=True`.
+- **`align_data`** runs these steps in order:
+  1. selects `columns`, given as `{model_var: data_col}` (the same direction as `observables` and `overlay_aliases`) or as a list, renaming them to the model names;
+  2. subtracts the `base` row (default `start`), taken from the full frame so it can come before `start`;
+  3. keeps rows from `start`;
+  4. keeps exactly `n_periods` rows if given, raising if fewer are available;
+  5. forward-fills gaps if `ffill=True`, with a warning.
+
+  `start` and `base` must each match exactly one row. A base row with missing values in a selected column raises. The date index is kept.
+- **Timing.** For overlays, `start` is the data date that matches path row 0. Pass the result with `overlay_series_transforms="no_diff"`. For `smooth_shocks(initial="steady_state")`, whose first data row is path row 1, use `base` = the pre-sample date and `start` = the next period. A test recovers the true innovations this way. This replaces the zero-observation hack from item 9.
+- `resolve_overlay_data` now shares the row lookup (`_locate_label`). Its error messages are unchanged.
+
+**Decided:**
+- **No `log_cols`.** The transformations projects actually apply (rate conversions, `log(x / gdp)`) are one-line formulas specific to each model, so they stay in project code.
+- **Existing overlay options are unchanged.** `overlay_date_zero` and `overlay_aliases` remain the shortcut when no base date is needed.
+
+**Scaffold:** `data_manager.load_data()` calls `read_dated_csv(K.DATA_FILE, sort=True)`. `data/README.md` has one sentence pointing to `align_data`.
+
+**bank_capital** (not migrated):
+- `load_irf_data` → `read_dated_csv(K.IRF_DATA_FILE, date_col="DATE", required=REQUIRED_IRF_DATA_COLUMNS)`;
+- the end of `process_irf_data` → `align_data(df, data_date, base=base_date)`;
+- `load_observable_data` → dropped (`smooth_shocks(observables=...)` already selects the columns);
+- `_get_afs_shifter_path` → `align_data(df, data_date, columns=["afs_shifter"], deviations=False, n_periods=n, ffill=True)`;
+- the 2019 loan offset in `load_overlay_data` stays in the project.
 
 ### 16. Small block utilities
 
@@ -323,4 +364,4 @@ mod.with_active_shocks(shocks)   # copy with other VOL_* = 0, re-solved like mod
 2. Items 5, 6, 12, 13 (spec/plot conveniences; small API surface).
 3. Item 7 (FitSpec/run_fit), then 8.
 4. Items 9 and 10 (largest reduction in project code).
-5. Item 11, then 14–17 as needed.
+5. Item 11, then 14 and 15 (done), 16–17 as needed.

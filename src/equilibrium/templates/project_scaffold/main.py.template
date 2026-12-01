@@ -1,22 +1,23 @@
-"""Run model configurations for {{PROJECT_NAME}}.
+"""Run model batches for {{PROJECT_NAME}}.
 
 Usage
 -----
-python main.py                                  # uses RUN_TYPE below
-python main.py --run-type irfs
-python main.py --run-type irfs --main-model baseline labor
-python main.py --run-type steady --model-spec "baseline high_gam"
-make irfs MAIN_MODEL="baseline labor"            # same, via the Makefile
+python main.py                                    # DEFAULT_BATCH below
+python main.py irfs
+python main.py irfs --main baseline labor         # change the main model
+python main.py deterministic --solver linear_sequence
+python main.py deterministic --model "baseline labor"   # one model, batch's experiments
+python main.py deterministic --exper tfp_path
+python main.py fit --solver linear_sequence
+python main.py --list                             # batch names
+python main.py deterministic --dry-run            # models x experiments x steps
+make irfs MAIN_MODEL="baseline labor"             # same, via the Makefile
 
-Each run type in ``CONFIGS`` lists ``RunItem(model_features, experiments)``
-entries and the ``tasks`` to perform for each. Feature labels are translated
-into flags/params in ``specifications.py``.
+Each batch lists models (and their experiments) and the steps to run on
+each. Feature labels are translated into flags/params in ``specifications.py``.
 """
 
-import argparse
-
-from equilibrium import FitSpec, ModSpec, RunItem, run_fit
-from equilibrium.solvers import deterministic, linear
+from equilibrium.runner import Batch, Experiment, Runner, RunItem, Step  # noqa: F401
 
 import constants as K
 from fit_specifications import FIT_SPECS
@@ -27,17 +28,15 @@ from specifications import configure_experiment, configure_model
 # Defaults (edit these, or override from the command line)
 # =============================================================================
 
-RUN_TYPE = "steady"
-# RUN_TYPE = "irfs"
-# RUN_TYPE = "deterministic"
-# RUN_TYPE = "linear_sequence"
-# RUN_TYPE = "fit_deterministic"
-# RUN_TYPE = "fit_linear_sequence"
+DEFAULT_BATCH = "steady"
+# DEFAULT_BATCH = "irfs"
+# DEFAULT_BATCH = "deterministic"
+# DEFAULT_BATCH = "fit"
 
-MAIN_MODEL = ["baseline"]
+DEFAULT_MAIN = ["baseline"]
 
 # When a model has no cached steady state yet, seed its solve from these models'
-# cached solutions (first one available wins). MAIN_MODEL is always tried last.
+# cached solutions (first one available wins). The main model is always tried last.
 INIT_FROM = {
     # >>> example
     "baseline_labor_high_gam": ["baseline_labor"],
@@ -45,198 +44,106 @@ INIT_FROM = {
 }
 
 # =============================================================================
-# Configuration profiles
+# Runner
 # =============================================================================
 
+runner = Runner(
+    description="Run {{PROJECT_NAME}} models.",
+    create_model=create_model,
+    configure_model=configure_model,
+    configure_experiment=configure_experiment,
+    fits=FIT_SPECS,
+    init_from=INIT_FROM,
+    horizons={
+        "irfs": K.Nt_irf,
+        "deterministic": K.Nt_deterministic,
+        "linear_sequence": K.Nt_linear_sequence,
+    },
+    series_transforms=K.series_transforms,
+    # Options for each step, used by every batch; Step("irfs", Nt=8) overrides
+    # them for one use. Built-in steps:
+    #   steady -> mod.solve_steady(calibrate=True, save=True, ...)
+    #   irfs   -> mod.linearize(); mod.compute_linear_irfs(Nt, ...)
+    #   solve  -> per experiment: deterministic or linear_sequence (--solver)
+    #   fit    -> per experiment: equilibrium.run_fit(FIT_SPECS[name], ...)
+    step_options={
+        "steady": {"save_tex": True},
+        # drop_initial=False keeps the pre-shock row: impact is t=1, as in
+        # deterministic paths, so plots and targets line up.
+        "irfs": {"drop_initial": False},
+    },
+)
 
-def build_configs(main_model) -> dict:
-    """Return ``{run_type: {"runs": [...], "tasks": [...]}}``.
+# Custom steps are functions of the run context (ctx.mod, ctx.mod_spec,
+# ctx.exper, ctx.solver, ctx.args, ctx.results). Mark per-experiment steps with
+# @experiment_step (from equilibrium.runner), e.g.
+#
+#   @experiment_step
+#   def report(ctx):
+#       print(ctx.mod.label, ctx.exper.label)
+#
+# and list them in a batch: steps=["steady", "solve", report].
 
-    Variants are written relative to the main model: ``main + "labor"``.
-    """
-    main = ModSpec.coerce(main_model)
-    configs = {
-        "steady": {
-            "runs": [
-                RunItem(main),
+# =============================================================================
+# Batches
+# =============================================================================
+# Variants are written relative to the main model: main + "labor". Bare model
+# specs get the batch's `experiments`; a RunItem(model, [...]) keeps its own.
+# Experiment(features, label=..., **kwargs) passes extra arguments to
+# configure_experiment; give it a label if its results must not overwrite the
+# plain experiment's.
+
+
+@runner.batches(default=DEFAULT_BATCH, main=DEFAULT_MAIN)
+def batches(main):
+    return {
+        "steady": Batch(
+            models=[
+                main,
                 # >>> example
-                RunItem(main + "labor"),
-                RunItem(main + "high_delta"),
+                main + "labor",
+                main + "high_delta",
                 # <<< example
             ],
-            "tasks": ["steady"],
-        },
-        "irfs": {
-            "runs": [
-                RunItem(main),
+            steps=["steady"],
+            description="Solve and cache steady states",
+        ),
+        "irfs": Batch(
+            models=[
+                main,
                 # >>> example
-                RunItem(main + "labor"),
-                RunItem(main + "high_gam"),
+                main + "labor",
+                main + "high_gam",
                 # <<< example
             ],
-            "tasks": ["steady", "irfs"],
-        },
-        "deterministic": {
-            "runs": [
+            steps=["steady", "irfs"],
+            description="Linear impulse responses",
+        ),
+        "deterministic": Batch(
+            models=[
+                main,
                 # >>> example
-                RunItem(main, ["tfp_shock", "tfp_path", "delta_regime"]),
                 RunItem(main + "labor", ["tfp_shock"]),
                 # <<< example
-                # blank: RunItem(main, []),
             ],
-            "tasks": ["steady", "deterministic"],
-        },
-        "fit_deterministic": {
-            "runs": [
-                # >>> example
-                RunItem(main, ["tfp_fit"]),
-                # <<< example
-                # blank: RunItem(main, []),
-            ],
-            "tasks": ["fit_deterministic"],
-        },
-    }
-
-    # Linear variants reuse the nonlinear run lists with a different solver.
-    configs["linear_sequence"] = {
-        "runs": configs["deterministic"]["runs"],
-        "tasks": ["steady", "linear_sequence"],
-    }
-    configs["fit_linear_sequence"] = {
-        "runs": configs["fit_deterministic"]["runs"],
-        "tasks": ["fit_linear_sequence"],
-    }
-    return configs
-
-
-# Experiments used when models are given explicitly with --model-spec.
-DEFAULT_EXPERIMENTS = {
-    "steady": [],
-    "irfs": [],
-    # >>> example
-    "deterministic": ["tfp_shock"],
-    "linear_sequence": ["tfp_shock"],
-    "fit_deterministic": ["tfp_fit"],
-    "fit_linear_sequence": ["tfp_fit"],
-    # <<< example
-}
-
-# =============================================================================
-# Execution
-# =============================================================================
-
-
-def get_fit(name) -> FitSpec:
-    """Look up a ``FitSpec`` in ``fit_specifications.FIT_SPECS``."""
-    name = ModSpec.coerce(name).label
-    try:
-        return FIT_SPECS[name]
-    except KeyError:
-        raise KeyError(
-            f"Unknown fit {name!r}; available: {sorted(FIT_SPECS)}"
-        ) from None
-
-
-def fallback_labels(label: str, main_label: str) -> list[str]:
-    """Models whose cached steady states seed ``label`` when it has none."""
-    return [*INIT_FROM.get(label, []), main_label]
-
-
-def run(run_type: str, runs: list[RunItem], main_label: str) -> None:
-    """Execute the tasks of ``run_type`` for every ``RunItem``."""
-    tasks = build_configs([])[run_type]["tasks"]
-
-    for item in runs:
-        flags, params, mod_spec = configure_model(item.mod_spec)
-        mod = create_model(
-            flags,
-            params=params,
-            label=mod_spec.label,
-            fallback_labels=fallback_labels(mod_spec.label, main_label),
-        )
-        print(f"\n=== {run_type}: {mod.label} ===")
-
-        if "steady" in tasks:
-            # Uses the model's own cache first, then fallback_labels; raises
-            # SteadyStateError (with the largest residuals) if every attempt fails.
-            mod.solve_steady(calibrate=True, save=True, save_tex=True)
-
-        if "irfs" in tasks:
-            mod.linearize()
-            # drop_initial=False keeps the pre-shock row: impact is t=1, as in
-            # deterministic paths, so plots and targets line up.
-            mod.compute_linear_irfs(K.Nt_irf, drop_initial=False)
-
-        for exper in item.experiments:
-            fit_solver = next(
-                (t.removeprefix("fit_") for t in tasks if t.startswith("fit_")), None
-            )
-            if fit_solver is not None:
-                # Saves fitted params under "<model>_<fit>_<solver>"
-                # (equilibrium.fit_label); read with read_calibrated_params.
-                run_fit(
-                    mod,
-                    get_fit(exper),
-                    solver=fit_solver,
-                    build_spec=configure_experiment,
-                    mod_spec=mod_spec,
-                    series_transforms=K.series_transforms,
-                )
-                continue
-
-            det_spec, exper = configure_experiment(exper, mod_spec=mod_spec, mod=mod)
-
-            if "linear_sequence" in tasks:
-                linear.solve_sequence_linear(det_spec, mod, K.Nt_linear_sequence)
-
-            if "deterministic" in tasks:
-                deterministic.solve_sequence(
-                    det_spec, mod, K.Nt_deterministic, save_regime_steady=True
-                )
-
-
-def parse_args(argv=None):
-    run_types = sorted(build_configs([]))
-    parser = argparse.ArgumentParser(description="Run {{PROJECT_NAME}} models.")
-    parser.add_argument(
-        "--run-type",
-        choices=run_types,
-        default=RUN_TYPE,
-        help=f"Configuration profile to execute (default: {RUN_TYPE}).",
-    )
-    parser.add_argument(
-        "--main-model",
-        nargs="+",
-        default=MAIN_MODEL,
-        help="Features of the main model, e.g. --main-model baseline labor",
-    )
-    parser.add_argument(
-        "--model-spec",
-        action="append",
-        default=None,
-        help=(
-            "Run one exact model instead of the CONFIGS list; repeatable. "
-            'Space-separated features, e.g. --model-spec "baseline labor".'
+            # >>> example
+            experiments=["tfp_shock", "tfp_path", "delta_regime"],
+            # <<< example
+            # blank: experiments=[],
+            steps=["steady", "solve"],
+            description="Experiment paths (--solver linear_sequence for linear)",
         ),
-    )
-    return parser.parse_args(argv)
-
-
-def main(argv=None) -> None:
-    args = parse_args(argv)
-    main_model = ModSpec(args.main_model)
-    main_label = main_model.label
-
-    if args.model_spec:
-        runs = [
-            RunItem(spec.split(), DEFAULT_EXPERIMENTS.get(args.run_type, []))
-            for spec in args.model_spec
-        ]
-    else:
-        runs = build_configs(main_model)[args.run_type]["runs"]
-
-    run(args.run_type, runs, main_label)
+        "fit": Batch(
+            models=[main],
+            # >>> example
+            experiments=["tfp_fit"],
+            # <<< example
+            # blank: experiments=[],
+            steps=["fit"],
+            description="Fits from fit_specifications.py (--solver to choose)",
+        ),
+    }
 
 
 if __name__ == "__main__":
-    main()
+    report = runner.cli()
