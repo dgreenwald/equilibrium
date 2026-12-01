@@ -187,7 +187,7 @@ Check for a cached steady state with `has_steady_state(label)` (or `mod.has_stea
 ## Growing the Project
 
 Patterns used in larger projects, not included here:
-- Time-series fitting (Kalman smoother via `equilibrium.estimation`) to recover shock paths from data, then replaying them as `DetSpec` regimes.
+- Time-series fitting: `equilibrium.estimation.smooth_shocks(mod, data, observables={var: column}, active_shocks=[...])` recovers smoothed shocks and paths from data; `res.replay_spec()` replays them as a `DetSpec`, `res.save(label)` caches them.
 - `FunctionalTarget`s for regression coefficients or other moments computed from simulated paths (pass `names` / `target_values` so `result.summary()` shows them).
 - Writing plotted extrema or parameter tables to LaTeX (`write_latex_property_list`, `save_calibrated_params_to_latex`).
 - A `replication/` package and Makefile targets for building a replication archive.

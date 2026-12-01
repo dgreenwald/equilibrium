@@ -177,37 +177,35 @@ calib_param_key(param)                     # result/saved name, e.g. "shock_Z_ti
 - `calibrate(..., initialize_from_saved=True, load_label=[a, b, ...])` (also `calibrate_custom`, and `FitSpec.options`) warm-starts from the first label that has a saved file, and logs which one it used.
 - Fixed the README/CLAUDE.md examples of `read_calibrated_param(s)` / `save_calibrated_params`, which used signatures that don't exist.
 
-### 9. Time-series (Kalman) fitting workflow
+### 9. Time-series (Kalman) fitting workflow — **done**
 
-**Today:** bank_capital's `fit_time_series_manager.py` (248 lines) does the following, all through the package's own `build_state_space` / `StateSpaceEstimates`:
-- builds the state space;
-- runs the filter, state smoother and shock smoother;
-- converts the smoothed states into a `DeterministicResult` (computing intermediates and adding steady states back);
-- saves and loads the smoothed innovations in an ad hoc `.npz`;
-- trims a prepended zero observation;
-- zeroes the volatilities of inactive shocks (`update_active_shocks` in `model.py`).
+**Was:** bank_capital's `fit_time_series_manager.py` (248 lines) built the state space; ran the filter, state smoother and shock smoother; converted the smoothed states into a `DeterministicResult`; saved the innovations in an ad hoc `.npz`; and zeroed the volatilities of inactive shocks in place (`update_active_shocks`). The first shock was recovered only by prepending a zero observation and trimming it off afterwards.
 
-Only the observable mapping and data loading are project-specific.
-
-**Proposal:**
+**Implemented** (`estimation/smoothing.py`):
 ```python
-from equilibrium.estimation import smooth_shocks
+from equilibrium.estimation import smooth_shocks, SmoothedShocks
 
 res = smooth_shocks(
-    mod, data,                       # DataFrame or array
-    observables={"log_r5": "r5_data", ...},
-    active_shocks=[...],             # others get VOL = 0 on a copy of mod
-    meas_err=None, zero_initial_state=False, prepend_zero_observation=False,
+    mod, data,                          # DataFrame (index kept) or (T, n_obs) array
+    observables={"I": "inv", ...},      # model variable -> data column
+    active_shocks=[...],                # others get zero variance; mod is not modified
+    initial="steady_state",             # or "unconditional"
+    meas_err=None, in_deviations=True, fixed_init=None,
 )
-res.result          # DeterministicResult of smoothed paths (plottable, saveable)
-res.innovations     # DataFrame (T x shocks)
+res.result          # DeterministicResult in levels (UX, Z, Y, steady states)
+res.innovations     # (n, n_shocks) array; res.shock_names, res.index, res.to_frame()
 res.log_like
-res.save(label) / SmoothedShocks.load(model_label, label)
-DetSpec.from_innovations(res.innovations)   # replay nonlinearly (item 5)
+res.replay_spec()   # DetSpec.from_innovations(...) that reproduces the path
+res.save(label);  SmoothedShocks.load(model_label, label)
+mod.with_active_shocks(shocks)   # copy with other VOL_* = 0, re-solved like mod
 ```
-Also add `Model.with_active_shocks(shocks) -> Model`. It is a cheap `update_copy` that sets the other `VOL_*` parameters to zero, replacing `update_active_shocks`, which mutates parameters in place with `overwrite_item`.
+- **Timing.** This follows the same convention as deterministic paths: row 0 of `result` is the initial state, and innovation row t hits row t+1.
+  - `initial="steady_state"` starts the filter exactly at steady state with zero variance. It returns T innovations, the first being the shock into the first data period, and T+1 path rows. This replaces the zero-observation hack and stays exact even when the observables don't pin the state.
+  - `initial="unconditional"` starts from the unconditional distribution. Row 0 is the smoothed first period, followed by T-1 innovations.
+- **Tests.** Data generated from known innovations is recovered exactly, and `replay_spec()` reproduces the smoothed path under the linear solver in both modes.
+- **Fitting to smoothed paths.** Use `run_fit(solver="custom", solution_builder=lambda m: smooth_shocks(m, data, ...).result)`; this is documented in the docstring. No separate helper was added.
 
-**Scaffold impact:** A `fit_time_series` run type becomes about 10 lines. It could then be added to the scaffold; today it is left out because of its size.
+**Scaffold:** not added. The scaffold doesn't need to cover every package feature.
 
 ### 10. Plot specifications and overlays
 

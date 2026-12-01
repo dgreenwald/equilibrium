@@ -12,6 +12,8 @@ from .likelihood import log_likelihood_ssm as log_likelihood_ssm
 from .mcmc import RWMC as RWMC
 from .prior import Prior as Prior
 from .prior import get_prior as get_prior
+from .smoothing import SmoothedShocks as SmoothedShocks
+from .smoothing import smooth_shocks as smooth_shocks
 from .state_space import (
     StateSpaceEstimates as StateSpaceEstimates,
 )
@@ -27,6 +29,7 @@ __all__ = [
     "EstimationResult",
     "Prior",
     "RWMC",
+    "SmoothedShocks",
     "StateSpaceEstimates",
     "StateSpaceModel",
     "build_state_space",
@@ -38,5 +41,6 @@ __all__ = [
     "log_likelihood",
     "log_likelihood_ssm",
     "numerical",
+    "smooth_shocks",
     "save_estimation",
 ]

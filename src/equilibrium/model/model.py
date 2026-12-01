@@ -751,6 +751,43 @@ class Model:
 
         return mod
 
+    def with_active_shocks(self, shocks) -> "Model":
+        """
+        Copy of the model in which only ``shocks`` have nonzero volatility.
+
+        Sets ``VOL_<shock>`` to zero for every other shock on a copy (compiled
+        functions are shared, so nothing recompiles); the original model is
+        not changed. If this model is solved (and linearized), the copy is
+        re-solved in the same calibration mode (and linearized).
+
+        For Kalman smoothing, ``smooth_shocks(..., active_shocks=...)`` does
+        this without copying the model.
+
+        Parameters
+        ----------
+        shocks : iterable of str
+            Shocks (names in ``exog_list``) to keep active.
+
+        Returns
+        -------
+        Model
+        """
+        shocks = set(shocks)
+        unknown = sorted(shocks - set(self.exog_list))
+        if unknown:
+            raise KeyError(f"Shocks {unknown} are not in exog_list {self.exog_list}")
+        params = {
+            f"VOL_{name}": 0.0
+            for name in self.exog_list
+            if name not in shocks and f"VOL_{name}" in self.params
+        }
+        copy = self.update_copy(params=params)
+        if self._steady_solved:
+            copy.solve_steady(calibrate=bool(self._calibrated), display=False)
+            if self._linearized:
+                copy.linearize()
+        return copy
+
     def create_core_state_array(self, u=None, x=None, z=None, E=None, params=None):
         arrays = {"u": u, "x": x, "z": z, "E": E, "params": params}
 

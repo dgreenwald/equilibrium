@@ -486,6 +486,10 @@ result = run_fit(mod, fit, solver="linear_sequence",
 - **Custom solution pipelines**: `run_fit(..., solver="custom", solution_builder=model -> PathResult)` with `Nt={"custom": ...}` routes to `calibrate_custom` (`ModelParam` only).
 - Result parameter names come from `calib_param_key` (`shock_<name>_r<regime>_t<period>` for `ShockParam`).
 
+#### Kalman-Smoothed Shocks
+
+`equilibrium.estimation.smooth_shocks(mod, data, observables={model_var: data_col}, active_shocks=[...], initial="steady_state")` returns `SmoothedShocks`: `.result` (a `DeterministicResult` in levels), `.innovations` (row t hits result row t+1; row 0 is the initial state), `.log_like`, `.replay_spec()` (a `DetSpec` that reproduces the path), and `.save(label)` / `SmoothedShocks.load(model_label, label)`. Inactive shocks get zero variance without modifying `mod`; `mod.with_active_shocks(shocks)` makes a re-solved copy when a model is needed.
+
 #### Saving and Loading Calibrated Parameters
 
 Persist calibrated parameters for reuse across sessions:
