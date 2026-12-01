@@ -75,8 +75,10 @@ for _var in set(plot_vars) | set(var_titles):
 # MODEL / EXPERIMENT STYLES
 ######################################################################
 
-# key -> (display name, color, line style, marker). Keys are model labels,
-# or "<model label>_<experiment label>" when comparing experiments.
+# label -> (display name, color, line style, marker). Entries may be partial:
+# a shorter tuple, a dict such as {"linestyle": "--"}, or just the name.
+# Keys are model labels, or "<model>_<experiment>" to restyle one experiment;
+# unlisted fields fall back to the model's entry, then to matplotlib defaults.
 STYLE_TABLE = {
     # >>> example
     "baseline": ("Baseline", "firebrick", "-", "o"),
@@ -86,29 +88,9 @@ STYLE_TABLE = {
     # <<< example
 }
 
-# Experiments inherit their model's style unless listed explicitly above.
-for _model in list(STYLE_TABLE):
-    for _exper in [
-        # >>> example
-        "tfp_shock",
-        "bet_shock",
-        "tfp_path",
-        "delta_regime",
-        # <<< example
-    ]:
-        STYLE_TABLE.setdefault(f"{_model}_{_exper}", STYLE_TABLE[_model])
-
-labels = {key: val[0] for key, val in STYLE_TABLE.items()}
-colors = {key: val[1] for key, val in STYLE_TABLE.items()}
-styles = {key: val[2] for key, val in STYLE_TABLE.items()}
-markers = {key: val[3] for key, val in STYLE_TABLE.items()}
-
-plot_style = PlotStyleSpec(
+plot_style = PlotStyleSpec.from_style_table(
+    STYLE_TABLE,
     var_titles=var_titles,
-    group_titles=labels,
-    group_colors=colors,
-    group_styles=styles,
-    marker_styles=markers,
     series_transforms=series_transforms,
     zero_line=True,
 )

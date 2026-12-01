@@ -118,7 +118,7 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 ### `constants.py`
 - `Nt_irf`, `Nt_linear_sequence`, `Nt_deterministic`, `Nt_plot`; `DATA_FILE`.
 - `plot_vars`, `var_titles`, `series_transforms` (explicit entries, then a rule: `log_*` -> percent deviation from period 0).
-- `STYLE_TABLE[label] = (title, color, linestyle, marker)` for model labels; `model_experiment` keys inherit the model style. Expanded to `labels/colors/styles/markers` and `plot_style` (a `PlotStyleSpec`).
+- `STYLE_TABLE[label] = (title, color, linestyle, marker)`, built into `plot_style` with `PlotStyleSpec.from_style_table`. Entries may be partial (shorter tuple, `{"linestyle": "--"}`, or a title string); `"<model>_<experiment>"` results fall back field by field to the model entry.
 
 ### Plotting
 - `plot_irfs.py`: `MODEL_GROUPS` (lists of model labels) and `SHOCK_SIZE` (in standard deviations).

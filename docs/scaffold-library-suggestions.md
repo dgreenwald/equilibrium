@@ -246,18 +246,16 @@ mod.with_active_shocks(shocks)   # copy with other VOL_* = 0, re-solved like mod
   - A test checks that exported values equal the plotted CSV, with and without deviations.
 - `run_fit(save_tex=True)` (item 7) covers calibrated parameters.
 
-### 12. Style tables for models and experiments
+### 12. Style tables for models and experiments — **done**
 
-**Today:** Every `constants.py` defines `{label: (title, color, style, marker)}`, splits it into four dicts, and loops to add `model_experiment` keys that inherit the model's style. Scaffold2's version of this loop was broken.
+**Was:** Every `constants.py` defined `{label: (title, color, style, marker)}` with all four fields, split it into four dicts, and looped to copy each model's style to every `"<model>_<experiment>"` key. Scaffold2's version of that loop was broken.
 
-**Proposal:**
-```python
-plot_style = PlotStyleSpec.from_style_table(
-    STYLE_TABLE, var_titles=..., series_transforms=...,
-    inherit_experiments=True,     # "<model>_<exper>" falls back to "<model>"
-)
-```
-`style_level="full"` already falls back from `model_experiment` to `model`, so the explicit inheritance loop may be redundant today. If it is, document that and delete the loop from the scaffold.
+**Implemented:** `PlotStyleSpec.from_style_table(table, **other_fields)`.
+- **Partial entries.** An entry can be a tuple in (title, color, linestyle, marker) order, possibly shorter and with `None` to skip a field; a dict with any subset of those keys; or a bare string meaning the title. Invalid entries raise.
+- **Field-by-field fallback.** Only the given fields are set, so the existing `style_level="full"` lookup fills the rest one field at a time: `"<model>_<experiment>"`, then `"<model>"`, then `"<experiment>"`, then the defaults (color cycle, solid line, no marker). `{"baseline_tfp_shock": {"linestyle": ":"}}` keeps the baseline title, color and marker. Experiment results inherit their model's style with no loop.
+- **Untitled groups are labelled.** Style specs built from a table set the new `title_untitled_groups=True`, so a line whose group has no title is labelled with its group name instead of being dropped from the legend. Plain `PlotStyleSpec` / `plot_paths` behaviour is unchanged.
+
+**Scaffold:** `constants.py` keeps `STYLE_TABLE` and builds `plot_style` with one call. The experiment loop and the four splitting comprehensions are removed.
 
 ### 13. Rule-based series transforms
 

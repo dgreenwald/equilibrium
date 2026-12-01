@@ -81,6 +81,39 @@ class HarmonizedScalarFormatter(ScalarFormatter):
             self.format = r"$\mathdefault{%s}$" % self.format
 
 
+# Style-table field -> PlotStyleSpec dict it fills.
+_STYLE_TABLE_FIELDS = {
+    "title": "group_titles",
+    "color": "group_colors",
+    "linestyle": "group_styles",
+    "marker": "marker_styles",
+}
+
+
+def _parse_style_entry(label: str, entry: Any) -> Dict[str, Any]:
+    """One style-table entry -> ``{field: value}`` for the fields it sets."""
+    order = tuple(_STYLE_TABLE_FIELDS)
+    if isinstance(entry, str):
+        return {"title": entry}
+    if isinstance(entry, Mapping):
+        unknown = sorted(set(entry) - set(order))
+        if unknown:
+            raise ValueError(
+                f"Style for {label!r}: unknown fields {unknown}; use {order}"
+            )
+        return {k: v for k, v in entry.items() if v is not None}
+    if isinstance(entry, (tuple, list)):
+        if len(entry) > len(order):
+            raise ValueError(
+                f"Style for {label!r} has {len(entry)} values; at most "
+                f"{len(order)} {order}"
+            )
+        return {k: v for k, v in zip(order, entry) if v is not None}
+    raise TypeError(
+        f"Style for {label!r} must be a str, tuple or dict, got {type(entry).__name__}"
+    )
+
+
 @dataclass(frozen=True)
 class PlotStyleSpec:
     """
@@ -107,7 +140,65 @@ class PlotStyleSpec:
         Mapping[str, Union["SeriesTransform", Mapping[str, Any]]]
     ] = None
     var_ylims: Optional[Dict[str, tuple[float, float]]] = None
+    title_untitled_groups: Optional[bool] = None
     plot_kwargs: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_style_table(
+        cls, table: Mapping[str, Any], **fields: Any
+    ) -> "PlotStyleSpec":
+        """
+        Build a style spec from ``{label: style}`` entries that may be partial.
+
+        Each entry gives any subset of title, color, line style and marker:
+
+        - a tuple/list in that order, possibly shorter, ``None`` to skip a
+          field: ``("Baseline", "firebrick")``, ``("Alt", None, "--")``;
+        - a dict with keys among ``title``, ``color``, ``linestyle``,
+          ``marker``: ``{"linestyle": "--"}``;
+        - a string: the title only.
+
+        Only the given fields are set, so the rest fall back field by field:
+        ``plot_deterministic_results`` looks up ``"<model>_<experiment>"``,
+        then ``"<model>"``, then ``"<experiment>"``, and finally uses the
+        defaults (color cycle, solid line, no marker). Experiment results
+        therefore inherit their model's style without being listed. Lines
+        whose group has no title are labeled with their group name
+        (``title_untitled_groups=True``) rather than dropped from the legend.
+
+        Parameters
+        ----------
+        table : mapping
+            ``{label: style}`` as above.
+        **fields
+            Other ``PlotStyleSpec`` fields (``var_titles``,
+            ``series_transforms``, ``zero_line``, ...).
+
+        Examples
+        --------
+        >>> spec = PlotStyleSpec.from_style_table(
+        ...     {
+        ...         "baseline": ("Baseline", "firebrick", "-", "o"),
+        ...         "baseline_labor": ("Endogenous Labor", "cornflowerblue"),
+        ...         "baseline_tfp_shock": {"linestyle": "--"},
+        ...         "high_gam": "High Risk Aversion",
+        ...     },
+        ...     zero_line=True,
+        ... )
+        >>> spec.group_colors["baseline_labor"]
+        'cornflowerblue'
+        """
+        owned = sorted(set(fields) & set(_STYLE_TABLE_FIELDS.values()))
+        if owned:
+            raise TypeError(f"{owned} come from the style table; edit the table")
+        dicts: Dict[str, Dict[str, Any]] = {
+            key: {} for key in _STYLE_TABLE_FIELDS.values()
+        }
+        for label, entry in table.items():
+            for field_name, value in _parse_style_entry(label, entry).items():
+                dicts[_STYLE_TABLE_FIELDS[field_name]][label] = value
+        fields.setdefault("title_untitled_groups", True)
+        return cls(**dicts, **fields)
 
     def to_kwargs(self) -> Dict[str, Any]:
         kwargs: Dict[str, Any] = {}
@@ -137,6 +228,8 @@ class PlotStyleSpec:
             kwargs["zero_line_kwargs"] = self.zero_line_kwargs
         if self.var_ylims is not None:
             kwargs["var_ylims"] = self.var_ylims
+        if self.title_untitled_groups is not None:
+            kwargs["title_untitled_groups"] = self.title_untitled_groups
         if self.plot_kwargs:
             kwargs.update(self.plot_kwargs)
         return kwargs
@@ -326,6 +419,7 @@ def plot_paths(
     legend_include: Optional[Sequence[str]] = None,
     legend_exclude: Optional[Sequence[str]] = None,
     legend_loc: str = "best",
+    title_untitled_groups: bool = False,
     zero_line: bool = False,
     zero_line_kwargs: Optional[Dict] = None,
     panel_hlines: Optional[Mapping[str, Any]] = None,
@@ -393,6 +487,9 @@ def plot_paths(
         filled region.
     group_colors, group_styles, marker_styles : dict, optional
         Styling dictionaries keyed by entries in ``group_names``.
+    title_untitled_groups : bool, default False
+        When ``group_titles`` is given, label groups missing from it with their
+        own name instead of leaving them out of the legend.
     legend_include, legend_exclude : Sequence[str], optional
         Control which groups appear in the legend. Only one of the arguments may
         be supplied.
@@ -496,6 +593,8 @@ def plot_paths(
     if base_group_names is not None:
         if group_titles is None:
             group_titles = {g: g for g in base_group_names}
+        elif title_untitled_groups:
+            group_titles = {**{g: g for g in base_group_names}, **group_titles}
         if legend_exclude is not None and legend_include is not None:
             raise ValueError(
                 "Provide either legend_include or legend_exclude, not both."
