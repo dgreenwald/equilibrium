@@ -225,18 +225,26 @@ mod.with_active_shocks(shocks)   # copy with other VOL_* = 0, re-solved like mod
 
 **Scaffold:** `plot_utils.py` and `data_manager.load_overlay_data` are removed. `plot_deterministic.py` is `FIGURE_SPECS` of `FigureSpec`s plus a loop that calls `fig.render(style=K.plot_style, ...)`. `constants.plot_spec` is now `constants.plot_style`.
 
-### 11. LaTeX export of results
+### 11. LaTeX export of results — **done** (reduced scope)
 
-**Today:**
-- bank_capital's `save_plot_extrema_to_latex` (≈60 lines) re-reads the CSV that `plot_deterministic_results` just wrote. It then computes min/max/abs/last per (group, variable) and writes a property list with `write_latex_property_list`.
-- scaffold2's `_write_regime_param_files` writes per-regime preset parameters to `.tex` files and was marked `# TODO: this should be internal to equilibrium`.
-- `save_tex=True` on `solve_steady` already exists. These are its missing siblings.
+**Was:** bank_capital's `save_plot_extrema_to_latex` re-read the CSV that `plot_deterministic_results` had just written and wrote six fixed statistics per (group, variable). Two research projects wrote per-regime preset parameters to one `.tex` file per number.
 
-**Proposal:**
-- `plot_deterministic_results(..., save_extrema_tex=True, tex_key="fig3")`, or a standalone `save_result_extrema_to_latex(results_or_csv, key=..., stats=("min","max","last"))`.
-- `DetSpec.save_params_to_latex(path=None, floatfmt=".4f")`, defaulting to `settings.paths.plot_dir / "tex"`.
-- `save_calibrated_params_to_latex(label)` already exists. Make sure `run_fit` (item 7) can call it with `save_tex=True`.
-- A shared `latex_key(value)` sanitizer (bank_capital's `_latex_key_part`) so keys are consistent across all of these.
+**Decided:**
+- **No `DetSpec.save_params_to_latex`.** `deterministic.solve_sequence(..., save_regime_steady=True, save_regime_steady_tex=True)` already writes each regime's parameters, presets included, to `<model>__<exper>__rNN_params.tex`, accessed as `\param{...}`. One-number-per-file output is a project formatting choice.
+- **Not added to the scaffold.** The scaffold opens a project; it isn't a tutorial.
+
+**Implemented:**
+- `latex_key(value)`: a public key sanitizer, used by the new export. Existing key formats are unchanged.
+- `equilibrium.plot.path_stats(prep, key, stats=("min", "max", "last"), periods=(), exclude_groups=())` computes statistics in memory from `PreparedPaths`, with no CSV round-trip.
+  - `stats` is any of `min`, `max`, `abs_max`, `first` and `last`.
+  - `periods=(1, 9)` exports the values at those rows, e.g. impact and eight periods later.
+  - Missing values are ignored.
+  - Keys are `<key>_<group>_<variable>_<stat>`.
+- `save_path_stats_to_latex(prep, key, ...)` writes `<tex_dir>/<key>_stats.tex` through `write_latex_property_list`. Values are read with `\pathstat{...}`, on a property list shared across figures.
+- `FigureSpec.prepare(...)` returns the paths exactly as `render` plots them: transforms, horizon, overlay and deviations. `FigureSpec.save_stats_tex(key=None, stats=..., periods=..., include_overlay=True, ...)` exports their statistics.
+  - The deviation step was extracted from `plot_deterministic_results` into `_apply_deviation`, so plotting and export share it.
+  - A test checks that exported values equal the plotted CSV, with and without deviations.
+- `run_fit(save_tex=True)` (item 7) covers calibrated parameters.
 
 ### 12. Style tables for models and experiments
 

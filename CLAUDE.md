@@ -686,6 +686,8 @@ fig.render(style=plot_style, include_list=plot_vars, T_max=40,
 
 `plot_deterministic_results` / `prepare_deterministic_paths` accept the same `overlay_date_zero`, `overlay_aliases` and `overlay_series_transforms="no_diff"` directly. The overlay always gets a legend entry (its `overlay_name`) unless titled otherwise or excluded with `legend_exclude`.
 
+**Numbers for the paper text:** `fig.save_stats_tex(key="fig3", stats=("min", "max", "last"), periods=(1, 9), style=..., ...)` writes statistics of exactly the plotted paths to `<plot_dir>/tex/fig3_stats.tex` (read with `\pathstat{fig3_<result>_<var>_<stat>}`); `path_stats` / `save_path_stats_to_latex` do the same for any `PreparedPaths`. Keys go through `latex_key`. Regime parameters are already exported by `solve_sequence(save_regime_steady=True, save_regime_steady_tex=True)`.
+
 **Helper Function:**
 
 For advanced use cases, `overlay_to_result()` converts external data to `DeterministicResult` format:

@@ -55,6 +55,7 @@ from .solvers.results import (  # noqa: E402
 from .utils.io import (  # noqa: E402
     build_regime_steady_label,
     has_steady_state,
+    latex_key,
     load_deterministic_result,
     load_linear_sequence_result,
     load_model_irfs,
@@ -107,6 +108,7 @@ __all__: list[str] = [
     "save_calibrated_params",
     "save_steady_values_to_latex",
     "save_calibrated_params_to_latex",
+    "latex_key",
     "write_latex_property_list",
     "load_model_irfs",
     "load_deterministic_result",

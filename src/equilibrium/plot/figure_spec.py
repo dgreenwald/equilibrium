@@ -116,6 +116,137 @@ class FigureSpec:
             },
         )
 
+    def _overlay_args(self, overlay_data, overlay_aliases, overlay_series_transforms):
+        if not self.overlay:
+            return {}
+        if overlay_data is None:
+            raise ValueError(
+                f"FigureSpec {self.name or list(self.result_labels)} overlays data; "
+                "pass overlay_data"
+            )
+        return {
+            "overlay_data": overlay_data,
+            "overlay_date_zero": self.overlay_date_zero,
+            "overlay_aliases": overlay_aliases,
+            "overlay_series_transforms": overlay_series_transforms,
+        }
+
+    def prepare(
+        self,
+        *,
+        style=None,
+        include_list: Optional[Sequence[str]] = None,
+        T_max: Optional[int] = None,
+        overlay_data=None,
+        overlay_aliases: Optional[Mapping[str, str]] = None,
+        overlay_series_transforms: Union[None, str, Mapping] = None,
+        save_dir: Optional[Union[str, Path]] = None,
+    ):
+        """
+        The paths as :meth:`render` plots them (transforms, horizon, overlay,
+        deviations), as a ``PreparedPaths``. Arguments as in :meth:`render`.
+        """
+        from .plot import _apply_deviation
+        from .preparation import prepare_deterministic_paths
+
+        overlay_args = self._overlay_args(
+            overlay_data, overlay_aliases, overlay_series_transforms
+        )
+        overlay_name = self.plot_kwargs.get("overlay_name", "Data")
+        transforms = self.plot_kwargs.get(
+            "series_transforms", self.styled(style).series_transforms
+        )
+        prep = prepare_deterministic_paths(
+            result_labels=list(self.result_labels),
+            result_kind=self.result_kind,
+            include_list=self.include_list or include_list,
+            T_max=self.T_max or T_max,
+            series_transforms=transforms,
+            save_dir=save_dir,
+            overlay_name=overlay_name,
+            **overlay_args,
+        )
+        if self.deviation_from is not None:
+            deviation_options = {
+                name: self.plot_kwargs[name]
+                for name in (
+                    "deviation_include_vars",
+                    "deviation_exclude_vars",
+                    "deviation_apply_to_overlay",
+                    "plot_deviation_baseline",
+                    "deviation_label_suffix",
+                )
+                if name in self.plot_kwargs
+            }
+            _apply_deviation(
+                prep,
+                deviation_from=self.deviation_from,
+                result_labels=list(self.result_labels),
+                n_explicit=0,
+                name_to_parts={},
+                overlay_data=overlay_args.get("overlay_data"),
+                overlay_name=overlay_name,
+                **deviation_options,
+            )
+        return prep
+
+    def save_stats_tex(
+        self,
+        *,
+        key: Optional[str] = None,
+        stats: Sequence[str] = ("min", "max", "last"),
+        periods: Sequence[int] = (),
+        include_overlay: bool = True,
+        tex_dir: Optional[Union[str, Path]] = None,
+        floatfmt: str = ".3f",
+        **prepare_kwargs,
+    ) -> Path:
+        """
+        Write statistics of the plotted paths for quoting in LaTeX.
+
+        Values match the figure exactly (same preparation as :meth:`render`).
+        Keys are ``<key>_<result>_<variable>_<stat>``; read them in LaTeX with
+        ``\\pathstat{...}`` after ``\\input``-ing the file.
+
+        Parameters
+        ----------
+        key : str, optional
+            Namespace for the keys and file name; defaults to ``name``.
+        stats, periods :
+            See :func:`equilibrium.plot.path_stats`; ``periods=(1, 9)`` exports
+            the values at impact and eight periods later.
+        include_overlay : bool, default True
+            Also export statistics of the overlay data.
+        tex_dir : path, optional
+            Default: ``<settings plot_dir>/tex``.
+        floatfmt : str, default ".3f"
+        **prepare_kwargs
+            Passed to :meth:`prepare` (``style``, ``include_list``, ``T_max``,
+            ``overlay_data``, ...).
+
+        Returns
+        -------
+        Path
+        """
+        from .latex import save_path_stats_to_latex
+
+        key = key or self.name
+        if not key:
+            raise ValueError("Give key=... (or set FigureSpec.name)")
+        prep = self.prepare(**prepare_kwargs)
+        exclude = ()
+        if self.overlay and not include_overlay:
+            exclude = (prep.result_names[-1],)
+        return save_path_stats_to_latex(
+            prep,
+            key,
+            stats=stats,
+            periods=periods,
+            exclude_groups=exclude,
+            tex_dir=tex_dir,
+            floatfmt=floatfmt,
+        )
+
     def render(
         self,
         *,
@@ -156,22 +287,11 @@ class FigureSpec:
         from ..settings import get_settings
         from .plot import plot_deterministic_results
 
-        if self.overlay and overlay_data is None:
-            raise ValueError(
-                f"FigureSpec {self.name or self.result_labels} overlays data; pass "
-                "overlay_data to render()"
-            )
+        overlay_args = self._overlay_args(
+            overlay_data, overlay_aliases, overlay_series_transforms
+        )
         if plot_dir is None:
             plot_dir = Path(get_settings().paths.plot_dir) / self.solver
-
-        overlay_args = {}
-        if self.overlay:
-            overlay_args = {
-                "overlay_data": overlay_data,
-                "overlay_date_zero": self.overlay_date_zero,
-                "overlay_aliases": overlay_aliases,
-                "overlay_series_transforms": overlay_series_transforms,
-            }
 
         return plot_deterministic_results(
             result_labels=list(self.result_labels),

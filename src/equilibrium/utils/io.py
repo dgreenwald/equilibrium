@@ -30,6 +30,25 @@ def _slug_label_component(component: str) -> str:
     return component or "unnamed"
 
 
+def latex_key(value) -> str:
+    """
+    Stable LaTeX property-list key part for any label.
+
+    Runs of characters other than letters, digits and ``_`` become ``_``;
+    leading/trailing underscores are dropped; an empty result is ``unnamed``.
+
+    Examples
+    --------
+    >>> latex_key("Baseline (no MTM)")
+    'Baseline_no_MTM'
+    >>> latex_key("fig-3")
+    'fig_3'
+    """
+    key = re.sub(r"[^0-9A-Za-z_]+", "_", str(value).strip())
+    key = re.sub(r"_+", "_", key).strip("_")
+    return key or "unnamed"
+
+
 def build_regime_steady_label(
     model_label: str,
     experiment_label: str,

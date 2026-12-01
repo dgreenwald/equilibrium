@@ -1135,6 +1135,91 @@ def _alias_group_names_in_kwargs(
     return result
 
 
+def _apply_deviation(
+    prep,
+    *,
+    deviation_from,
+    result_labels,
+    n_explicit: int,
+    name_to_parts: Dict[str, tuple],
+    overlay_data,
+    overlay_name: str,
+    deviation_include_vars=None,
+    deviation_exclude_vars=None,
+    deviation_apply_to_overlay: bool = True,
+    plot_deviation_baseline: bool = True,
+    deviation_label_suffix: Optional[str] = None,
+) -> tuple[Dict[str, tuple], Dict[str, str]]:
+    """
+    Turn prepared paths into deviations from one result (in place on ``prep``).
+
+    Shared by ``plot_deterministic_results`` and ``FigureSpec.save_stats_tex``
+    so exported statistics match the plotted values.
+
+    Returns
+    -------
+    name_to_parts : dict
+        Re-keyed to the final result names.
+    deviation_name_aliases : dict
+        Original result name -> final (possibly suffixed) name.
+    """
+    original_result_names = list(prep.result_names)
+    baseline_idx = _resolve_deviation_index(
+        deviation_from=deviation_from,
+        result_names=original_result_names,
+        result_labels=result_labels,
+        n_explicit=n_explicit,
+    )
+    deviation_var_indices = _resolve_deviation_var_indices(
+        prep.var_names,
+        deviation_include_vars=deviation_include_vars,
+        deviation_exclude_vars=deviation_exclude_vars,
+    )
+
+    original_path_vals = np.array(prep.path_vals, copy=True)
+    path_vals = np.array(original_path_vals, copy=True)
+    selected_vals = np.take(original_path_vals, deviation_var_indices, axis=2)
+    baseline = np.take(
+        original_path_vals[baseline_idx : baseline_idx + 1, :, :],
+        deviation_var_indices,
+        axis=2,
+    )
+    path_vals[:, :, deviation_var_indices] = selected_vals - baseline
+
+    overlay_idx = len(original_result_names) - 1 if overlay_data is not None else None
+    if (
+        overlay_idx is not None
+        and not deviation_apply_to_overlay
+        and overlay_idx != baseline_idx
+    ):
+        path_vals[overlay_idx, :, :] = original_path_vals[overlay_idx, :, :]
+
+    keep_indices = list(range(len(original_result_names)))
+    if not plot_deviation_baseline:
+        keep_indices = [i for i in keep_indices if i != baseline_idx]
+        path_vals = path_vals[keep_indices, :, :]
+
+    kept_original_names = [original_result_names[i] for i in keep_indices]
+    final_result_names = _append_deviation_suffix(
+        kept_original_names,
+        overlay_name=overlay_name,
+        overlay_data=overlay_data,
+        deviation_label_suffix=deviation_label_suffix,
+    )
+    deviation_name_aliases = dict(zip(kept_original_names, final_result_names))
+
+    old_name_to_parts = dict(name_to_parts)
+    name_to_parts = {
+        final_name: old_name_to_parts[old_name]
+        for old_name, final_name in zip(kept_original_names, final_result_names)
+        if old_name in old_name_to_parts
+    }
+
+    prep.path_vals = path_vals
+    prep.result_names = final_result_names
+    return name_to_parts, deviation_name_aliases
+
+
 def plot_deterministic_results(
     results: Optional[Sequence[Union["DeterministicResult", "SequenceResult"]]] = None,
     include_list: Optional[Sequence[str]] = None,
@@ -1411,61 +1496,20 @@ def plot_deterministic_results(
 
     deviation_name_aliases: Dict[str, str] = {}
     if deviation_from is not None:
-        baseline_idx = _resolve_deviation_index(
+        name_to_parts, deviation_name_aliases = _apply_deviation(
+            prep,
             deviation_from=deviation_from,
-            result_names=original_result_names,
             result_labels=result_labels,
             n_explicit=n_explicit,
-        )
-        deviation_var_indices = _resolve_deviation_var_indices(
-            prep.var_names,
+            name_to_parts=name_to_parts,
+            overlay_data=overlay_data,
+            overlay_name=overlay_name,
             deviation_include_vars=deviation_include_vars,
             deviation_exclude_vars=deviation_exclude_vars,
-        )
-
-        original_path_vals = np.array(prep.path_vals, copy=True)
-        path_vals = np.array(original_path_vals, copy=True)
-        selected_vals = np.take(original_path_vals, deviation_var_indices, axis=2)
-        baseline = np.take(
-            original_path_vals[baseline_idx : baseline_idx + 1, :, :],
-            deviation_var_indices,
-            axis=2,
-        )
-        path_vals[:, :, deviation_var_indices] = selected_vals - baseline
-
-        overlay_idx = (
-            len(original_result_names) - 1 if overlay_data is not None else None
-        )
-        if (
-            overlay_idx is not None
-            and not deviation_apply_to_overlay
-            and overlay_idx != baseline_idx
-        ):
-            path_vals[overlay_idx, :, :] = original_path_vals[overlay_idx, :, :]
-
-        keep_indices = list(range(len(original_result_names)))
-        if not plot_deviation_baseline:
-            keep_indices = [i for i in keep_indices if i != baseline_idx]
-            path_vals = path_vals[keep_indices, :, :]
-
-        kept_original_names = [original_result_names[i] for i in keep_indices]
-        final_result_names = _append_deviation_suffix(
-            kept_original_names,
-            overlay_name=overlay_name,
-            overlay_data=overlay_data,
+            deviation_apply_to_overlay=deviation_apply_to_overlay,
+            plot_deviation_baseline=plot_deviation_baseline,
             deviation_label_suffix=deviation_label_suffix,
         )
-        deviation_name_aliases = dict(zip(kept_original_names, final_result_names))
-
-        old_name_to_parts = dict(name_to_parts)
-        name_to_parts = {
-            final_name: old_name_to_parts[old_name]
-            for old_name, final_name in zip(kept_original_names, final_result_names)
-            if old_name in old_name_to_parts
-        }
-
-        prep.path_vals = path_vals
-        prep.result_names = final_result_names
 
     # Build overlay styling specification if overlay was provided
     if overlay_data is not None:

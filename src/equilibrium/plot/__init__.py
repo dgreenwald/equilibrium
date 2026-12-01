@@ -19,9 +19,16 @@ Data Preparation
 - :func:`prepare_deterministic_paths`: Prepare harmonized paths for plotting or analysis
 - :func:`overlay_to_result`: Convert external data to DeterministicResult format
 - :class:`PreparedPaths`: Container for prepared deterministic paths
+
+LaTeX Export
+------------
+- :func:`path_stats` / :func:`save_path_stats_to_latex`: min/max/last/... and
+  values at chosen periods of plotted paths, as a LaTeX property list
+  (``FigureSpec.save_stats_tex`` for a figure set)
 """
 
 from .figure_spec import FigureSpec
+from .latex import path_stats, save_path_stats_to_latex
 from .plot import (
     PlotSpec,
     PlotStyleSpec,
@@ -51,4 +58,7 @@ __all__ = [
     "PreparedPaths",
     "overlay_to_result",
     "resolve_overlay_data",
+    # LaTeX export
+    "path_stats",
+    "save_path_stats_to_latex",
 ]
