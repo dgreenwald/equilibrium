@@ -106,11 +106,15 @@ Tests check that the resulting paths match the hand-written regime loop for both
 
 **Scaffold:** `tfp_path` uses `from_innovations`; adding the `news` feature makes it anticipated.
 
-### 6. Remove the `t=0` timing pitfall
+### 6. Remove the `t=0` timing pitfall — **done** (IRF `drop_initial` option)
 
-**Today:** Deterministic paths include the initial steady state at index 0, so a regime-0, period-0 shock first appears at `t=1`. IRFs start at impact (`t=0`). `PointTarget(time=...)` and plotting therefore use different conventions for "impact" depending on the solver. The scaffold's fit example and AGENTS.md have to explain this.
+**Was:** Deterministic paths include the initial state at index 0, so a regime-0, period-0 shock first appears at `t=1`. IRFs start at impact (`t=0`). `PointTarget(time=...)` is a raw row index, so the same target meant different periods for `linear_irf` and for the sequence solvers, and IRF and deterministic plots were off by one.
 
-**Proposal:** At minimum, document it in `PointTarget` and `DetSpec`. Better, add `PointTarget(..., time_from="impact")` (or a `horizon=` alias) that resolves to the right index for each solver, and expose `result.impact_index`.
+**Implemented:** `compute_irfs(Nt, drop_initial=True)` on `LinearModel` and `Model.compute_linear_irfs`, plus `LinearSpec(drop_initial=True)` for `calibrate(solver="linear_irf")`. The default keeps today's output. With `drop_initial=False` a zero row (the pre-shock steady state, exact because IRFs are deviations) is prepended, so impact is row 1 for every solver. `IrfResult.has_initial` records the layout and is saved and loaded; `IrfResult.impact_index` returns 0 or 1. The raw `linear_mod.irfs` tensor always starts at impact. `compute_irfs` now also clears the cached `IrfResult` dict, which previously went stale when IRFs were recomputed. The `PointTarget.time` docstring documents the convention.
+
+**Scaffold:** `main.py` computes IRFs with `drop_initial=False`; `AGENTS.md` now states one rule (pre-shock at `t=0`, impact at `t=1`), and the fit example comment names the target periods.
+
+Not done: flipping the global default to `drop_initial=False`, which would shift every existing IRF index.
 
 ---
 

@@ -50,6 +50,8 @@ class LinearModel:
         self.Phi = Phi
         self.impact_matrix = impact_matrix
         self.irfs = None
+        self.irfs_drop_initial = True
+        self._irf_dict = None
 
     def linearize(self, Phi=None, impact_matrix=None, method="klein"):
         """
@@ -376,6 +378,13 @@ class LinearModel:
             Z = irf_full[:, N_ux : N_ux + N_z]
             # IRFs are in deviation form
             Y = compute_linear_intermediates(m, UX, Z, deviations=True)
+            has_initial = not getattr(self, "irfs_drop_initial", True)
+            if has_initial:
+                # Pre-shock steady state is exactly zero in deviations.
+                UX, Z, Y = (
+                    None if arr is None else _prepend_zero_row(arr)
+                    for arr in (UX, Z, Y)
+                )
 
             self._irf_dict[shock_name] = IrfResult(
                 UX=UX,
@@ -390,18 +399,25 @@ class LinearModel:
                 y_names=y_names,
                 shock_name=shock_name,
                 shock_size=1.0,
+                has_initial=has_initial,
             )
 
         return self._irf_dict
 
-    def compute_irfs(self, Nt_irf):
+    def compute_irfs(self, Nt_irf, *, drop_initial=True):
         """
         Compute impulse response functions for all shocks.
 
         Parameters
         ----------
         Nt_irf : int
-            Number of periods for IRF horizon.
+            Number of periods for IRF horizon, starting at impact.
+        drop_initial : bool, default True
+            If True, row 0 of each ``IrfResult`` is the impact period. If
+            False, a zero row (the pre-shock steady state) is prepended, so
+            impact is row 1 and results have ``Nt_irf + 1`` rows. This matches
+            deterministic paths, whose row 0 is the initial state, so the same
+            ``PointTarget(time=...)`` and plot axes apply to both.
 
         Returns
         -------
@@ -415,6 +431,7 @@ class LinearModel:
         This method also stores the full IRF tensor in ``self.irfs`` for
         backward compatibility, with shape ``(Nshock, Nt_irf, Ns)`` where
         Ns = N_u + N_x + N_z + N_intermediate + N_E + N_expectations_vars.
+        The tensor always starts at impact, regardless of ``drop_initial``.
 
         The intermediate variables (Y) are computed using the existing
         ``compute_linear_intermediates`` function from ``solvers.linear``.
@@ -431,6 +448,8 @@ class LinearModel:
             if tt < Nt_irf - 1:
                 Psi = self.A @ Psi
 
+        self.irfs_drop_initial = drop_initial
+        self._irf_dict = None  # invalidate results cached from earlier calls
         return self.get_irf_dict()
 
     def as_dict(self, include_irfs: bool = True):
@@ -562,6 +581,7 @@ class LinearModel:
             "n_ux": len(ux_names),
             "n_z": len(exog_names),
             "irfs_shape": list(self.irfs.shape),
+            "has_initial": not getattr(self, "irfs_drop_initial", True),
         }
 
         # Save
@@ -572,3 +592,9 @@ class LinearModel:
             metadata=metadata,
             overwrite=overwrite,
         )
+
+
+def _prepend_zero_row(arr):
+    """Return ``arr`` with a row of zeros stacked on top."""
+    arr = np.asarray(arr)
+    return np.vstack([np.zeros((1, arr.shape[1]), dtype=arr.dtype), arr])

@@ -24,7 +24,8 @@ FIT_SPECS = {
     # >>> example
     "tfp_fit": {
         # Choose the TFP innovation and its persistence so output rises 1.2% on
-        # impact and is still 0.6% above steady state after 8 quarters.
+        # impact (t=1; t=0 is the pre-shock steady state) and is still 0.6%
+        # above steady state 8 quarters later (t=9).
         "experiment": "tfp_shock",
         "Nt_by_solver": {"deterministic": 100, "linear_sequence": 40},
         "free_params": [

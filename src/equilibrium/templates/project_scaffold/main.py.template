@@ -152,7 +152,9 @@ def run(run_type: str, runs: list[RunItem], main_label: str) -> None:
 
         if "irfs" in tasks:
             mod.linearize()
-            mod.compute_linear_irfs(K.Nt_irf)
+            # drop_initial=False keeps the pre-shock row: impact is t=1, as in
+            # deterministic paths, so plots and targets line up.
+            mod.compute_linear_irfs(K.Nt_irf, drop_initial=False)
 
         for exper in item.experiments:
             if "fit_deterministic" in tasks:

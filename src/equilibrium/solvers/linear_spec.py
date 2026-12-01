@@ -27,7 +27,12 @@ class LinearSpec:
     shock_size : float, default 1.0
         Size of the shock impulse.
     Nt : int, default 100
-        Horizon (number of time periods) for the IRF.
+        Horizon (number of time periods) for the IRF, starting at impact.
+    drop_initial : bool, default True
+        If True, row 0 of the IRF is impact. If False, a zero row (the
+        pre-shock steady state) is prepended so impact is row 1, matching
+        deterministic paths; ``PointTarget(time=t)`` then means the same
+        period for ``linear_irf`` as for the sequence solvers.
 
     Examples
     --------
@@ -41,6 +46,7 @@ class LinearSpec:
     shock_name: str
     shock_size: float = 1.0
     Nt: int = 100
+    drop_initial: bool = True
 
     def __post_init__(self):
         """Validate specification."""

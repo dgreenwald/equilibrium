@@ -2280,6 +2280,7 @@ class Model:
         *,
         save_irfs: bool = True,
         overwrite: bool = True,
+        drop_initial: bool = True,
     ):
         """
         Compute impulse response functions for all shocks.
@@ -2297,6 +2298,10 @@ class Model:
             If True, save the computed IRFs using ``save_linear_irfs``.
         overwrite : bool, default True
             If True and ``save_irfs`` is enabled, overwrite any existing file.
+        drop_initial : bool, default True
+            If True, row 0 of each IRF is impact. If False, a zero row (the
+            pre-shock steady state) is prepended so impact is row 1, matching
+            deterministic paths. See ``LinearModel.compute_irfs``.
 
         Returns
         -------
@@ -2309,7 +2314,7 @@ class Model:
         The full IRF tensor is also stored in ``self.linear_mod.irfs`` for
         backward compatibility.
         """
-        irf_dict = self.linear_mod.compute_irfs(Nt_irf)
+        irf_dict = self.linear_mod.compute_irfs(Nt_irf, drop_initial=drop_initial)
         if save_irfs:
             self.save_linear_irfs(overwrite=overwrite)
         return irf_dict

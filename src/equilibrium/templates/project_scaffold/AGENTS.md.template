@@ -36,7 +36,7 @@ main.py: CONFIGS[run_type] = {"runs": [RunItem(model_features, experiments)], "t
     ├─ configure_model(model_features)      -> flags, params, mod_spec   (specifications.py)
     ├─ create_model(flags, params, label=mod_spec.label)                   (model.py)
     ├─ "steady"  -> mod.solve_steady(calibrate=True, save=True, ...)
-    ├─ "irfs"    -> mod.linearize(); mod.compute_linear_irfs(Nt_irf)
+    ├─ "irfs"    -> mod.linearize(); mod.compute_linear_irfs(Nt_irf, drop_initial=False)
     └─ for each experiment:
          ├─ configure_experiment(exper)     -> DetSpec, exper            (specifications.py)
          ├─ "deterministic"   -> deterministic.solve_sequence(det_spec, mod, Nt_deterministic)
@@ -111,7 +111,7 @@ python plot_deterministic.py --plot-number 2     # one numbered figure; --all fo
 
 ### `fit_specifications.py` / `fit_manager.py`
 - `FIT_SPECS[name]` is data: `experiment`, `Nt_by_solver`, `free_params` (`ModelParam`), `shock_params` (`ShockParam`), `point_targets` (`PointTarget(variable, time, value)`), `calibration_options`.
-- Targets are evaluated after `constants.series_transforms`. Paths include the initial steady state at `t=0`, so a shock in regime 0, period 0 first shows up at `t=1`.
+- Targets are evaluated after `constants.series_transforms`. **Timing:** every saved result has the pre-shock state at `t=0` and impact at `t=1` (IRFs are computed with `drop_initial=False` to match deterministic paths).
 - Results are saved under `<model>_<fit>_<solver>`; read them with `read_calibrated_params([...], label=...)`.
 
 ### `constants.py`

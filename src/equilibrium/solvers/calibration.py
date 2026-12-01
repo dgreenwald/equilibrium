@@ -92,7 +92,12 @@ class PointTarget:
     variable : str
         Name of the variable to target.
     time : int
-        Time index at which to evaluate the variable.
+        Row index of the solution at which to evaluate the variable.
+        Deterministic and linear-sequence paths store the initial state in
+        row 0, so a shock in regime 0, period 0 first shows up at
+        ``time=1``. IRFs start at impact in row 0 unless computed with
+        ``drop_initial=False`` (``LinearSpec(drop_initial=False)``), which
+        prepends the pre-shock row so ``time=1`` is impact for every solver.
     value : float
         Target value for the variable at the specified time.
     shock : str, optional
@@ -431,6 +436,7 @@ def _build_spec(
                 shock_name=shock_params[0].name,
                 shock_size=float(shock_vals[0]),
                 Nt=template_spec.Nt,
+                drop_initial=template_spec.drop_initial,
             )
         # No shock params → return template as-is
         return template_spec
@@ -1892,7 +1898,9 @@ def _compute_irf_from_linear_model(
         raise ValueError("Model must be linearized before computing IRFs")
 
     # Compute IRFs for all shocks using existing machinery
-    irf_dict = model.linear_mod.compute_irfs(shock_spec.Nt)
+    irf_dict = model.linear_mod.compute_irfs(
+        shock_spec.Nt, drop_initial=shock_spec.drop_initial
+    )
 
     # Extract the IRF for the requested shock
     if shock_spec.shock_name not in irf_dict:
@@ -1923,6 +1931,7 @@ def _compute_irf_from_linear_model(
             y_names=irf_result.y_names,
             shock_name=shock_spec.shock_name,
             shock_size=shock_spec.shock_size,
+            has_initial=irf_result.has_initial,
         )
 
     return irf_result

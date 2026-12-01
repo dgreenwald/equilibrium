@@ -828,6 +828,7 @@ def load_model_irfs(
             Z_ss = data.get(z_ss_key, None)
             Y_ss = data.get(y_ss_key, None)
             y_names_actual = metadata.get("y_names", []) if Y is not None else []
+            has_initial = bool(metadata.get("has_initial", False))
         else:
             # Old format: extract from irfs tensor
             shock_irf = irfs_tensor[i, :, :]
@@ -843,6 +844,7 @@ def load_model_irfs(
             Z_ss = None
             Y_ss = None
             y_names_actual = []
+            has_initial = False  # the raw tensor always starts at impact
 
         irf_result = IrfResult(
             UX=UX,
@@ -857,6 +859,7 @@ def load_model_irfs(
             y_names=y_names_actual,
             shock_name=shock_name,
             shock_size=1.0,  # Default, not stored in old format
+            has_initial=has_initial,
         )
         irf_dict[shock_name] = irf_result
 

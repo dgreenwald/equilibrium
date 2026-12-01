@@ -635,10 +635,20 @@ class IrfResult(PathResult):
         Name of the shock that generated this IRF.
     shock_size : float
         Size of the shock impulse.
+    has_initial : bool
+        If True, row 0 is the pre-shock steady state (a zero deviation) and
+        row 1 is impact, matching the layout of deterministic paths. If False
+        (the default, and the layout of older results), row 0 is impact.
     """
 
     shock_name: str = ""
     shock_size: float = 1.0
+    has_initial: bool = False
+
+    @property
+    def impact_index(self) -> int:
+        """Row index of the impact period (1 if ``has_initial`` else 0)."""
+        return 1 if self.has_initial else 0
 
     def _get_metadata(self) -> dict:
         """Get metadata dictionary including IRF-specific fields."""
@@ -647,6 +657,7 @@ class IrfResult(PathResult):
             {
                 "shock_name": self.shock_name,
                 "shock_size": self.shock_size,
+                "has_initial": self.has_initial,
             }
         )
         return metadata
@@ -733,6 +744,7 @@ class IrfResult(PathResult):
             y_names=metadata.get("y_names", []),
             shock_name=metadata.get("shock_name", ""),
             shock_size=metadata.get("shock_size", 1.0),
+            has_initial=bool(metadata.get("has_initial", False)),
         )
 
 
