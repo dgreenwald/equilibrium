@@ -257,11 +257,15 @@ mod.with_active_shocks(shocks)   # copy with other VOL_* = 0, re-solved like mod
 
 **Scaffold:** `constants.py` keeps `STYLE_TABLE` and builds `plot_style` with one call. The experiment loop and the four splitting comprehensions are removed.
 
-### 13. Rule-based series transforms
+### 13. Rule-based series transforms — **done** (glob keys)
 
-**Today:** Every project derives `series_transforms` with a loop of rules, e.g. `log_*` → percent deviation, rates → annualized differences.
+**Was:** Projects derived `series_transforms` with a loop over `plot_vars ∪ var_titles` when `constants.py` was imported, e.g. `log_*` became a percent deviation, and bank_capital's `if/elif` chain handled rates and ratios. Any variable outside those lists silently got no transform. That included fit targets, extra `FigureSpec` variables, overlays and smoothed paths, so a `PointTarget("log_inv", ...)` could be matched in raw log levels.
 
-**Proposal:** `SeriesTransformRules([(re.compile("^log_"), SeriesTransform(diff=True, to_percent=True)), ...], explicit={...})`. It behaves like a mapping and resolves any variable name lazily. This also fixes the subtle bug where variables missing from `plot_vars`/`var_titles` at import time get no transform. `calibrate(default_transform=...)` already hints at this need.
+**Implemented:** `series_transforms` keys can be glob patterns (`*`, `?`, `[...]`, case-sensitive) alongside exact names, in the same plain dict. An exact name wins; otherwise the first matching pattern in dict order applies. Every lookup goes through `resolve_series_transform(transforms, name)`, which is exported, so plots, fits, overlays (including `"no_diff"`) and statistics all use the same rules. Dicts with only exact names behave exactly as before. A `SeriesTransformRules` class was not needed.
+
+**Scaffold:** the import-time loop is replaced by one `"log_*"` entry.
+
+**Found along the way:** `calibrate(calibrate_initial=False)` did not pass the setting on to the sequence solvers. After the re-solve fix, `linear_sequence` fits therefore ran on the calibrated steady state. It is now passed through. `calibrate(solver="linear_sequence")` also saved a results file on every evaluation, because `solve_sequence_linear` defaults to `save_results=True`; that is now off, matching the deterministic branch.
 
 ---
 

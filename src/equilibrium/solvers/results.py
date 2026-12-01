@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Union
 
@@ -100,6 +101,44 @@ def _normalize_series_transform(
     raise TypeError("series_transforms must map to SeriesTransform or dict values.")
 
 
+_PATTERN_CHARS = frozenset("*?[")
+
+
+def resolve_series_transform(
+    series_transforms: Optional[Mapping[str, Any]], name: str
+) -> Any:
+    """
+    Look up the transform for ``name`` in a ``series_transforms`` mapping.
+
+    Keys are exact variable names or glob patterns (``*``, ``?``, ``[...]``,
+    as in ``fnmatch``; case-sensitive). An exact key wins; otherwise the first
+    matching pattern, in the mapping's order, applies. Returns None if nothing
+    matches.
+
+    Examples
+    --------
+    >>> transforms = {
+    ...     "KY": SeriesTransform(diff=True, scale=25.0),
+    ...     "log_r*": SeriesTransform(diff=True, scale=400.0),
+    ...     "log_*": SeriesTransform(diff=True, to_percent=True),
+    ... }
+    >>> resolve_series_transform(transforms, "log_r5").scale
+    400.0
+    >>> resolve_series_transform(transforms, "log_y").to_percent
+    True
+    >>> resolve_series_transform(transforms, "I") is None
+    True
+    """
+    if not series_transforms:
+        return None
+    if name in series_transforms:
+        return series_transforms[name]
+    for key, spec in series_transforms.items():
+        if _PATTERN_CHARS.intersection(key) and fnmatchcase(name, key):
+            return spec
+    return None
+
+
 def _apply_series_transforms(
     data: np.ndarray,
     names: list[str],
@@ -117,7 +156,7 @@ def _apply_series_transforms(
     )
 
     for idx, name in enumerate(names):
-        spec = series_transforms.get(name) if series_transforms else None
+        spec = resolve_series_transform(series_transforms, name)
         if spec is None:
             if default_spec is None:
                 continue
@@ -276,8 +315,9 @@ class PathResult:
         Parameters
         ----------
         series_transforms : dict[str, SeriesTransform or dict], optional
-            Per-series transform specifications keyed by series name. Applies
-            across UX, Z, and Y names. Dict values are expanded into
+            Per-series transform specifications keyed by series name or glob
+            pattern (e.g. ``"log_*"``; see ``resolve_series_transform``).
+            Applies across UX, Z, and Y names. Dict values are expanded into
             SeriesTransform and can express log-to-level conversion, deviations
             from a base period, and first differences.
         default_transform : SeriesTransform or dict, optional

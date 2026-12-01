@@ -393,7 +393,8 @@ def prepare_deterministic_paths(
         capped at T_max periods. If None, uses the minimum path length across
         all results.
     series_transforms : dict[str, SeriesTransform or dict], optional
-        Per-series transform specifications keyed by series name for model
+        Per-series transform specifications keyed by series name (or glob
+        pattern such as ``"log_*"``; exact names win) for model
         results. Applies across UX, Z, and Y names for each result (e.g.,
         log_to_level, deviations from steady state, first differences).
     overlay_series_transforms : dict[str, SeriesTransform or dict], optional

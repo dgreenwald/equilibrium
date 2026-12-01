@@ -1408,7 +1408,8 @@ def plot_deterministic_results(
         regime structure (full splice length), and the final plot uses the
         minimum path length across all processed results.
     series_transforms : dict[str, SeriesTransform or dict], optional
-        Per-series transform specifications keyed by series name for model
+        Per-series transform specifications keyed by series name (or glob
+        pattern such as ``"log_*"``; exact names win) for model
         results. Applies across UX, Z, and Y names for each result, including
         log-to-level conversion, deviations from a base period, and first
         differences.

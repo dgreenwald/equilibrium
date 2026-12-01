@@ -51,6 +51,7 @@ from .solvers.results import (  # noqa: E402
     PathResult,
     SequenceResult,
     SeriesTransform,
+    resolve_series_transform,
 )
 from .utils.io import (  # noqa: E402
     build_regime_steady_label,
@@ -120,6 +121,7 @@ __all__: list[str] = [
     "DeterministicResult",
     "SequenceResult",
     "SeriesTransform",
+    "resolve_series_transform",
     "ModSpec",
     "RunItem",
     "DetSpec",

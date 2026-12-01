@@ -57,19 +57,15 @@ var_titles = {
 # SERIES TRANSFORMS (applied to model paths before plotting/fitting)
 ######################################################################
 
-# Explicit entries win over the rules in the loop below.
+# Keys are variable names or glob patterns; an exact name wins, then the first
+# matching pattern in order. Applies to every variable (plots, fits, overlays).
 series_transforms = {
     # >>> example
     "KY": SeriesTransform(diff=True),
     # <<< example
+    # log variable -> percent deviation from the initial period
+    "log_*": SeriesTransform(diff=True, to_percent=True),
 }
-
-for _var in set(plot_vars) | set(var_titles):
-    if _var in series_transforms:
-        continue
-    if _var.startswith("log_"):
-        # log variable -> percent deviation from the initial period
-        series_transforms[_var] = SeriesTransform(diff=True, to_percent=True)
 
 ######################################################################
 # MODEL / EXPERIMENT STYLES

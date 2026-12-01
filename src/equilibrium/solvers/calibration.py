@@ -1394,10 +1394,9 @@ def calibrate(
     solver : str, default "deterministic"
         Solver to use: "deterministic", "linear_irf", or "linear_sequence".
     calibrate_initial : bool, default True
-        Whether to apply calibration rules when pre-solving candidate model
-        steady states during calibration. This should generally match the
-        sequence-solver ``calibrate_initial`` behavior to avoid redundant
-        re-solving due to calibration-mode mismatch.
+        Whether to apply calibration rules when solving candidate model
+        steady states. Also passed to the sequence solvers, so every path in
+        the fit starts from a steady state solved in this mode.
     spec : DetSpec or LinearSpec
         Template specification. For deterministic/linear_sequence: ``DetSpec``.
         For linear_irf: ``LinearSpec``. Shock values from ``ShockParam`` and
@@ -1418,8 +1417,9 @@ def calibrate(
         If True, suppress logging from steady-state, deterministic, and linear
         solvers during calibration evaluations.
     series_transforms : dict[str, SeriesTransform or dict], optional
-        Per-series transform specifications keyed by series name. Applied to
-        solution data before evaluating targets. These transforms can include
+        Per-series transform specifications keyed by series name or glob
+        pattern (e.g. ``"log_*"``; an exact name wins, then the first matching
+        pattern). Applied to solution data before evaluating targets. These transforms can include
         log-to-level conversion, deviations from a base period, and first
         differences. The transform base_index refers to the time index in the
         solved path (t=0 is the initial condition).
@@ -1591,6 +1591,7 @@ def calibrate(
                         Nt_local,
                         tol=solver_kwargs.get("tol", 1e-8),
                         save_results=False,
+                        calibrate_initial=calibrate_initial,
                         **{
                             k: v
                             for k, v in solver_kwargs.items()
@@ -1625,7 +1626,8 @@ def calibrate(
                     spec_from_params,
                     mod,
                     Nt_local,
-                    **solver_kwargs,
+                    calibrate_initial=calibrate_initial,
+                    **{"save_results": False, **solver_kwargs},
                 )
                 sol = (
                     seq_result.splice(Nt_local)
