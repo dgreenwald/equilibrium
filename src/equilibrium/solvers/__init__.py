@@ -6,6 +6,7 @@ using both nonlinear and linearized model dynamics, as well as a unified
 calibration interface.
 """
 
+from ._policy import PolicyData, evaluate_policy_jax
 from .calibration import (
     CalibrationResult,
     FunctionalTarget,
@@ -16,8 +17,21 @@ from .calibration import (
     ShockParam,
     calibrate,
 )
+from .colloc_spec import CollocationSpec
+from .collocation import solve_collocation
 from .det_spec import DetSpec
+from .egm import EGMIteration, EGMResult, solve_egm
+from .egm_lifecycle import EGMLifecycleResult, solve_egm_backward
+from .egm_spec import (
+    Complementarity,
+    EGMAdapter,
+    EGMBoundaryPoint,
+    EGMConstraint,
+    EGMPoint,
+    EGMSpec,
+)
 from .linear_spec import LinearSpec
+from .markov import MarkovProcess, rouwenhorst
 from .quadrature import (
     ExogenousProcess,
     JaxExogenousProcess,
@@ -30,9 +44,34 @@ from .quadrature import (
     smolyak_gauss_hermite,
     tensor_gauss_hermite,
 )
-from .results import DeterministicResult, SequenceResult, SeriesTransform
+from .results import (
+    CollocationIteration,
+    CollocationResult,
+    DeterministicResult,
+    SequenceResult,
+    SeriesTransform,
+)
 
 __all__ = [
+    "EGMAdapter",
+    "EGMPoint",
+    "EGMSpec",
+    "EGMConstraint",
+    "EGMBoundaryPoint",
+    "Complementarity",
+    "EGMIteration",
+    "EGMResult",
+    "EGMLifecycleResult",
+    "solve_egm",
+    "solve_egm_backward",
+    "MarkovProcess",
+    "rouwenhorst",
+    "PolicyData",
+    "evaluate_policy_jax",
+    "CollocationSpec",
+    "CollocationIteration",
+    "CollocationResult",
+    "solve_collocation",
     "DeterministicResult",
     "SequenceResult",
     "SeriesTransform",

@@ -25,17 +25,98 @@ or multi-device parallelism. Those remain later work.
 
 ## Status
 
-In progress. Work package 1 was completed on 2026-08-29. It added the validated
+Complete as of 2026-12-04. All six work packages are implemented and verified.
+
+Work package 1 was completed on 2026-08-29. It added the validated
 `CollocationSpec`, model lifecycle and dimension checks, ordered exogenous
 process resolution, conditional linearization with the resolved process, and
 explicit, approximation-derived, or stationary-covariance domains. The
 implementation follows the decisions in this document without material API or
-algorithm deviations. Public exports remain deferred to work package 5.
+algorithm deviations. Public exports were deferred until work package 5.
 
 Work package 1 added 57 focused tests. Validation completed with all 238
 collocation-spec and quadrature tests passing and the full suite at 1,051
 passing tests. Ruff and Black pass for the new source and tests. MyPy was not
 installed in the active environment, so its optional check was not run.
+
+Work package 2 completed on 2026-12-04. Setup now constructs or validates
+Chebyshev approximations and quadrature, freezes JAX setup arrays, initializes
+policies, and exposes shared point/batched residuals and unclipped next-state
+diagnostics. Fifteen new tests cover projection, initialization, equation
+timing, shock scaling, empty blocks, eager/JIT parity, and autodiff. All 72
+specification/residual tests pass; Ruff and Black pass for changed Python files.
+
+Work package 3 completed on 2026-12-04. Masked batched Newton uses independent
+backtracking, immutable nodal projection, outer damping, joint convergence
+checks, failed-node reporting, and strict-domain rejection. All 83 cumulative
+tests pass, including a warm persistent-cache run; Ruff and Black pass.
+The iteration record was introduced here because algorithm history needs it.
+A bounded masked `lax.fori_loop` avoids a cached-executable failure observed
+with `lax.while_loop` on the installed JAX 0.6.0 CPU environment. No API or
+numerical-method deviation was required.
+
+Work package 4 completed on 2026-12-04. Stacked Newton now uses the shared
+residual, an exact forward-mode dense Jacobian, guarded allocation, finite
+checks, and global backtracking. Hybrid switching and stage-local history
+are implemented with terminal pointwise failures. All 99 cumulative tests
+pass, including Jacobian finite differences, algorithm agreement, resource
+rejection, strict bounds, failure paths, and both hybrid switch triggers.
+Ruff and Black pass for changed algorithm code and tests.
+
+Work package 5 completed on 2026-12-04. The public solver, model convenience
+method, exports, result container, initial-residual fast path, and defensive
+single/batched evaluation are implemented. Result construction snapshots the
+compatibility Function as well as arrays so caller changes cannot alter policy
+evaluation. All 106 cumulative tests pass; Ruff and Black pass.
+
+Work package 6 completed on 2026-12-04. The compact growth fixture uses the
+existing RBC equations with log utility, full depreciation, a persistent
+productivity process, and small innovations. Both time iteration and hybrid
+converge, match the analytic investment policy, and reproduce the local
+`G_x`/`G_z` derivatives within the asserted tolerances. A real deterministic
+model separately recovers a known quadratic policy. The public guide now uses
+the implemented configuration and result API and clearly defers Phase 4 work.
+
+Final validation:
+
+- 113 collocation specification/residual/algorithm/API tests pass (56 added in
+  this continuation, in addition to work package 1's 57 tests).
+- The nonlinear dependency slice passes all 462 tests.
+- The full repository suite passes all 1,489 tests.
+- Repository-wide Ruff passes; Black checks all 162 repository Python files
+  successfully, excluding recovery snapshots.
+- MyPy passes for `colloc_spec.py` and `collocation.py`. SciPy's untyped import
+  is explicitly marked; no stub or runtime dependency was added.
+- `git diff --check` passes.
+
+Implementation details: immutable setup arrays are dynamic arguments to
+compiled residuals, pointwise Newton, and dense Jacobians. The batched residual
+uses nested `vmap` of the shared point formula to fuse point/quadrature axes
+instead of maintaining a second flattened economic formula. The iteration
+record was introduced in package 3 for algorithm history; the final public API
+matches the plan. No Phase 4 functionality was introduced.
+
+A local CPU projection timing (float64, two outputs, 200 warmed calls, each JAX
+call synchronized) separates first-call compilation from execution:
+
+| Grid | Basis size | First JAX call | Warm JAX projection | NumPy `Function.fit()` |
+|---|---:|---:|---:|---:|
+| Smolyak, level 3, two states | 29 | 4.631 ms | 8.010 µs | 1.120 µs |
+| Tensor, 5 points per state | 25 | 3.511 ms | 4.221 µs | 1.043 µs |
+
+These small CPU cases favor NumPy per call. The JAX projection preserves the
+explicit-input differentiation and device-resident iteration contracts; these
+timings make no accelerator performance claim.
+
+Validation environment notes: existing full-suite fixtures initially attempted
+to write generated code into a read-only default data directory. The successful
+full runs set `EQUILIBRIUM_PATHS__DATA_DIR` to a writable temporary directory,
+`MPLCONFIGDIR` to a writable cache, and used a separate persistent JAX cache.
+Black worker startup stalled under the sandbox; the normal repository-wide CLI
+check passed outside it. Checkpoints and validation logs are retained under
+`.autopilot-checkpoints/phase3-20261204/`; checkpoint `005-package-6` records the
+completed plan. Earlier package checkpoints and the baseline remain available
+for scoped recovery.
 
 ## Inputs already provided by Phases 1 and 2
 

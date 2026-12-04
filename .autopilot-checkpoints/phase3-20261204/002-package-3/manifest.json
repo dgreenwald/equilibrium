@@ -1,0 +1,73 @@
+{
+  "checkpoint": "002-package-3",
+  "status": "verified",
+  "validation": "83 cumulative tests passed including warm-cache rerun; Ruff and Black passed",
+  "files": [
+    {
+      "path": "src/equilibrium/__init__.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "c9a651d1503eea96f92ac8518080a1e8d8b8e3e135129ce22c5382c0f01ad37d"
+    },
+    {
+      "path": "src/equilibrium/model/model.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "d3fa18fe6c1bc8612d6a0c255ce6ef80055f2ee9ef9f34c0ce9a03f51861286b"
+    },
+    {
+      "path": "src/equilibrium/solvers/__init__.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "875ec8010bb4abd0c1f01e29022f9704cff8f8050a084e4110a53d610aa9498e"
+    },
+    {
+      "path": "src/equilibrium/solvers/colloc_spec.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "ae0fc1f331f13a7f6791d43163baf02fdbc8ea583d47e718fda8079bd7be982b"
+    },
+    {
+      "path": "src/equilibrium/solvers/collocation.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "210f26071e7e73ce4c4b7fe3446a8e0014f65665f604cf6e9167ca955ccf1b16"
+    },
+    {
+      "path": "src/equilibrium/solvers/results.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "37cffaa9587ab03383cb594c61e2ffacff9a93d5ca2128c0dbfb912c86ae243f"
+    },
+    {
+      "path": "tests/test_colloc_spec.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "7ddfa79c48ea2a1c258f2cf5575f9ab596dce615e5911c2fe00e12df87ffe87f"
+    },
+    {
+      "path": "tests/test_collocation_residual.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "e28938b6ca0adfaadfb4cf959875ddf5d68a66618295f2ee27fb84444b8580f4"
+    },
+    {
+      "path": "tests/test_collocation.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "9d9eacbcb8f3c1c61db316027d1e03af8ac8e483b8ac757d456f57021d660243"
+    },
+    {
+      "path": "docs/nonlinear-solutions.md",
+      "absent": false,
+      "mode": 420,
+      "sha256": "54ade2e3727dcbd1d21d3aec31a8c1a85d25c5356014789b6472d0c807dc9d5a"
+    },
+    {
+      "path": "docs/nonlinear-phase-3.md",
+      "absent": false,
+      "mode": 420,
+      "sha256": "d2474408403ed155b46e9b3eaa1837c9471abb39ba142525d77faeec14b77faf"
+    }
+  ]
+}

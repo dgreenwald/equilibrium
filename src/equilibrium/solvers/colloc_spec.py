@@ -8,9 +8,16 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy.linalg import solve_discrete_lyapunov
+from scipy.linalg import solve_discrete_lyapunov  # type: ignore[import-untyped]
 
-from .quadrature import ExogenousProcess, exogenous_process_from_model
+from ._nonlinear import (
+    NonlinearDimensions as _CollocationDimensions,
+)
+from ._nonlinear import (
+    _resolve_exogenous_process,
+    validate_nonlinear_model,
+)
+from .quadrature import ExogenousProcess
 
 if TYPE_CHECKING:
     from ..approx import Function
@@ -50,17 +57,17 @@ def _validate_choice(value: str, choices: frozenset[str], name: str) -> None:
         raise ValueError(f"{name} must be one of {allowed}; got {value!r}")
 
 
-def _validate_positive_real(value: Real, name: str) -> None:
+def _validate_positive_real(value: object, name: str) -> None:
     if (
         not isinstance(value, Real)
         or isinstance(value, bool)
-        or not np.isfinite(value)
+        or not np.isfinite(float(value))
         or value <= 0.0
     ):
         raise ValueError(f"{name} must be a finite positive number")
 
 
-def _validate_integer(value: Integral, name: str, *, minimum: int) -> None:
+def _validate_integer(value: object, name: str, *, minimum: int) -> None:
     if (
         not isinstance(value, Integral)
         or isinstance(value, bool)
@@ -207,24 +214,6 @@ class CollocationSpec:
 
 
 @dataclass(frozen=True)
-class _CollocationDimensions:
-    n_controls: int
-    n_x: int
-    n_z: int
-    control_names: tuple[str, ...]
-    x_names: tuple[str, ...]
-    z_names: tuple[str, ...]
-
-    @property
-    def n_states(self) -> int:
-        return self.n_x + self.n_z
-
-    @property
-    def state_names(self) -> tuple[str, ...]:
-        return self.x_names + self.z_names
-
-
-@dataclass(frozen=True)
 class _CollocationDomain:
     lower: NDArray[np.float64]
     upper: NDArray[np.float64]
@@ -263,88 +252,11 @@ class _CollocationPrerequisites:
 
 
 def _validate_collocation_model(model: Model) -> _CollocationDimensions:
-    """Validate model lifecycle and return ordered collocation dimensions."""
-
-    if (
-        getattr(model, "inner_functions", None) is None
-        or getattr(model, "var_lists", None) is None
-        or getattr(model, "linear_mod", None) is None
-        or not hasattr(model, "N")
-    ):
-        raise RuntimeError("model must be finalized before collocation setup")
-    if not getattr(model, "_steady_solved", False):
-        raise RuntimeError("model steady state must be solved before collocation setup")
-
-    try:
-        control_names = tuple(model.var_lists["u"])
-        x_names = tuple(model.var_lists["x"])
-        z_names = tuple(model.var_lists["z"])
-        n_controls = int(model.N["u"])
-        n_x = int(model.N["x"])
-        n_z = int(model.N["z"])
-    except (KeyError, TypeError, ValueError) as error:
-        raise RuntimeError("model has invalid collocation variable metadata") from error
-
-    metadata = (
-        ("controls", control_names, n_controls),
-        ("endogenous states", x_names, n_x),
-        ("exogenous states", z_names, n_z),
-    )
-    for label, names, size in metadata:
-        if size < 0 or len(names) != size or len(set(names)) != len(names):
-            raise RuntimeError(f"model has inconsistent {label} metadata")
-
-    try:
-        exogenous_names = tuple(model.exog_list)
-    except (AttributeError, TypeError) as error:
-        raise RuntimeError("model must provide an iterable exog_list") from error
-    if z_names != exogenous_names:
-        raise RuntimeError("model exogenous variable order must match model.exog_list")
-    if n_controls == 0:
-        raise ValueError("collocation requires at least one control variable")
-    if n_x + n_z == 0:
-        raise ValueError(
-            "collocation requires at least one dynamic state; use solve_steady() "
-            "for a static model"
+    if getattr(model, "linear_mod", None) is None:
+        raise RuntimeError(
+            "model must be finalized with a Gaussian process before collocation setup"
         )
-
-    steady_components = getattr(model, "steady_components", None)
-    if not isinstance(steady_components, dict):
-        raise RuntimeError("model steady-state components are unavailable")
-    for name, size in (("u", n_controls), ("x", n_x), ("z", n_z), ("params", None)):
-        if name not in steady_components:
-            raise RuntimeError(f"model steady-state component {name!r} is unavailable")
-        array = np.asarray(steady_components[name])
-        if array.ndim != 1 or (size is not None and array.shape != (size,)):
-            raise RuntimeError(
-                f"model steady-state component {name!r} has an invalid shape"
-            )
-        if not np.all(np.isfinite(array)):
-            raise RuntimeError(f"model steady-state component {name!r} must be finite")
-
-    return _CollocationDimensions(
-        n_controls=n_controls,
-        n_x=n_x,
-        n_z=n_z,
-        control_names=control_names,
-        x_names=x_names,
-        z_names=z_names,
-    )
-
-
-def _resolve_exogenous_process(
-    model: Model,
-    dimensions: _CollocationDimensions,
-    process: ExogenousProcess | None,
-) -> ExogenousProcess:
-    """Resolve process data and enforce the model's exogenous ordering."""
-
-    resolved = exogenous_process_from_model(model) if process is None else process
-    if not isinstance(resolved, ExogenousProcess):
-        raise TypeError("process must be an ExogenousProcess")
-    if resolved.names != dimensions.z_names:
-        raise ValueError("process names must match model.exog_list in the same order")
-    return resolved
+    return validate_nonlinear_model(model)
 
 
 def _validate_domain_dimension(
@@ -353,7 +265,9 @@ def _validate_domain_dimension(
     dimension: int,
     source: DomainSource,
 ) -> _CollocationDomain:
-    domain = _CollocationDomain(lower=lower, upper=upper, source=source)
+    domain = _CollocationDomain(
+        lower=np.asarray(lower), upper=np.asarray(upper), source=source
+    )
     if domain.lower.shape != (dimension,):
         raise ValueError(
             f"domain bounds must have shape ({dimension},), got "
@@ -380,6 +294,8 @@ def _automatic_collocation_domain(
     """Construct bounds from the stationary joint linear state covariance."""
 
     linear_model = model.linear_mod
+    if linear_model is None:
+        raise RuntimeError("linearized model is unavailable")
     h_x = np.asarray(linear_model.H_x, dtype=np.float64)
     h_z = np.asarray(linear_model.H_z, dtype=np.float64)
     expected_h_x_shape = (dimensions.n_x, dimensions.n_x)

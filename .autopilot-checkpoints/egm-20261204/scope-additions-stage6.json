@@ -1,0 +1,16 @@
+{
+  "files": [
+    {
+      "path": "src/equilibrium/solvers/egm_lifecycle.py",
+      "absent": true
+    },
+    {
+      "path": "tests/test_egm_lifecycle.py",
+      "absent": true
+    },
+    {
+      "path": "docs/endogenous-grid.md",
+      "absent": true
+    }
+  ]
+}

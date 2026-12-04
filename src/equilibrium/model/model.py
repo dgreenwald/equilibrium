@@ -9,7 +9,7 @@ Created on Wed Oct 26 22:21:30 2022
 import itertools
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable
 
 import jax
 import numpy as np
@@ -32,7 +32,14 @@ from .derivatives import DerivativeResult, standardize_args
 from .errors import SteadyStateError, summarize_residuals
 
 if TYPE_CHECKING:
+    from ..solvers.colloc_spec import CollocationSpec
     from ..solvers.det_spec import DetSpec
+    from ..solvers.egm import EGMResult
+    from ..solvers.egm_lifecycle import EGMLifecycleResult
+    from ..solvers.egm_spec import EGMSpec
+    from ..solvers.markov import MarkovProcess
+    from ..solvers.quadrature import ExogenousProcess
+    from ..solvers.results import CollocationResult
 
 jax.config.update("jax_enable_x64", True)
 
@@ -162,7 +169,10 @@ class Model:
         self.mod_steady = None
         self.mod_steady_cal = None
 
-        self.linear_mod = None
+        self.linear_mod: Any = None
+        self.N: dict[str, int]
+        self.jac_objfcn_steady: Callable[..., Any]
+        self.res_steady: Any
 
         # Flags to track solution status
         self._steady_solved = False
@@ -467,10 +477,27 @@ class Model:
         """
         self.transform_variables(var_list, "np.log", "np.exp", prefix)
 
-    def finalize(self):
+    def finalize(
+        self, *, process: "ExogenousProcess | MarkovProcess | None" = None
+    ) -> None:
         """
-        Finalizes the model by converting the rules to code.
+        Finalize rules and optional explicit exogenous-process metadata.
+
+        Gaussian processes can be linearized. Markov processes preserve exact
+        categorical state ordering and require explicit nonlinear policy grids.
         """
+
+        from ..solvers.markov import MarkovProcess
+        from ..solvers.quadrature import ExogenousProcess
+
+        if process is None:
+            process = getattr(self, "_nonlinear_process", None)
+        if process is not None:
+            if not isinstance(process, (ExogenousProcess, MarkovProcess)):
+                raise TypeError("process must be ExogenousProcess or MarkovProcess")
+            if process.names != tuple(self.exog_list):
+                raise ValueError("process names must match exog_list in the same order")
+            self._nonlinear_process = process
 
         # Validate that there are no duplicate keys across rule categories
         self._validate_unique_rule_keys()
@@ -490,15 +517,20 @@ class Model:
         self.init_dict = self.params.copy()
         self.init_dict.update(self.steady_guess)
 
-        # Exogenous process parameters
-        phi = np.array([self.params["PERS_" + exog] for exog in self.exog_list])
-        # sig = np.array([self.params["VOL_" + exog] for exog in self.exog_list])
-
-        Phi = np.diag(phi)
-        # impact_matrix = np.diag(sig)
-        impact_matrix = np.eye(len(self.exog_list))
-
-        self.linear_mod = LinearModel(self, Phi=Phi, impact_matrix=impact_matrix)
+        # Markov states have no Gaussian persistence or linearization surrogate.
+        if isinstance(process, MarkovProcess):
+            self.linear_mod = None
+        elif isinstance(process, ExogenousProcess):
+            self.linear_mod = LinearModel(
+                self,
+                Phi=np.asarray(process.persistence),
+                impact_matrix=np.asarray(process.innovation_impact),
+            )
+        else:
+            phi = np.array([self.params["PERS_" + exog] for exog in self.exog_list])
+            self.linear_mod = LinearModel(
+                self, Phi=np.diag(phi), impact_matrix=np.eye(len(self.exog_list))
+            )
 
         # Convert rules to code
         self._update_rules()
@@ -571,6 +603,7 @@ class Model:
                 )
 
         # Set sizes
+        assert self.var_lists is not None
         self.N = {key: len(val) for key, val in self.var_lists.items()}
 
         # Set jacobian of objective function using FunctionBundle
@@ -798,7 +831,7 @@ class Model:
                 # Mark that we want to copy the steady model
                 mod._copy_steady_from = self
 
-        mod.finalize()
+        mod.finalize(process=getattr(self, "_nonlinear_process", None))
 
         return mod
 
@@ -1677,6 +1710,26 @@ class Model:
         self.steady_dict = restored
         return restored
 
+    def solve_nonlinear(
+        self, spec: "CollocationSpec | None" = None, **kwargs: Any
+    ) -> "CollocationResult":
+        """Solve a global nonlinear policy after solving the steady state."""
+        from ..solvers.collocation import solve_collocation
+
+        return solve_collocation(self, spec, **kwargs)
+
+    def solve_egm(self, spec: "EGMSpec | None" = None, **kwargs: Any) -> "EGMResult":
+        """Solve a scalar endogenous-grid policy with an explicit inverse adapter."""
+        from ..solvers.egm import solve_egm
+
+        return solve_egm(self, spec=spec, **kwargs)
+
+    def solve_egm_backward(self, **kwargs: Any) -> "EGMLifecycleResult":
+        """Solve finite-horizon policies backward from explicit terminal values."""
+        from ..solvers.egm_lifecycle import solve_egm_backward
+
+        return solve_egm_backward(self, **kwargs)
+
     def solve_steady(
         self,
         init_vals=None,
@@ -2540,6 +2593,10 @@ class Model:
             The method to use for linearization. The default is "klein".
         """
 
+        if self.linear_mod is None:
+            raise ValueError(
+                "linearization requires a finalized Gaussian model; Markov states are unsupported"
+            )
         self.linear_mod.linearize(Phi=Phi, impact_matrix=impact_matrix, method=method)
 
         # Mark model as linearized

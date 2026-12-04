@@ -103,3 +103,12 @@ Work package 2 made the following changes from the upstream baseline:
 4. Port namespace-neutral fixes into `equilibrium.approx` with focused tests.
 5. Update this file with the new commit, hashes, material changes, and upstream
    baseline test result.
+
+6. Add Equilibrium's endogenous-grid support in `regrid.py` and `nodal.py`.
+   These are original extensions, not copied funcapprox runtime files.
+   `linear_regrid`, `RegridResult`, and `validate_grid` separate irregular
+   endogenous-grid interpolation from fixed approximation projection.
+   `NodalGrid`, `JaxNodalData`, and `evaluate_nodal` provide immutable nodal
+   policy storage and stateless JAX evaluation. Categorical state rows use
+   exact lookup; interpolation applies only to continuous coordinates.
+   Existing Chebyshev APIs and coefficient layouts are unchanged.

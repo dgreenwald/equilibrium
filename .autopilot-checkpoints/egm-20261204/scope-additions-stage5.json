@@ -1,0 +1,12 @@
+{
+  "files": [
+    {
+      "path": "src/equilibrium/solvers/markov.py",
+      "absent": true
+    },
+    {
+      "path": "tests/test_egm_markov.py",
+      "absent": true
+    }
+  ]
+}

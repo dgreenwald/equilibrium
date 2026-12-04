@@ -92,10 +92,10 @@ The completed Phase 1 port follows a **split setup/evaluation** pattern:
 - **Compatibility evaluation** (`Basis1d.evaluate()`, `Scheme.evaluate_bases()`, and `Function.evaluate()`) remains NumPy-based.
 - **Solver evaluation** uses the stateless `make_jax_data()`, `evaluate_bases_jax()`, and `evaluate_jax()` API. Coefficients are explicit traced arguments, while immutable scheme data is carried by a JAX PyTree.
 
-For Phase 3, repeated nodal projection will also run in JAX: prepare the fixed
+In Phase 3, repeated nodal projection runs in JAX: prepare the fixed
 interpolation operator with NumPy, convert it once, and apply it to updated
 policy values without a host round trip. `Function.fit()` remains NumPy-based.
-This planned solver operation does not change Phase 1's public API; see the
+This solver operation does not change Phase 1's public API; see the
 [setup and projection contract](nonlinear-phase-3.md#setup-and-repeated-nodal-projection).
 
 The JAX path currently supports Chebyshev schemes. Hat bases remain available through the NumPy API and are rejected clearly by the JAX adapter. See [the Phase 1 implementation plan](nonlinear-phase-1.md) and [function approximation guide](function-approximation.md).
@@ -191,100 +191,82 @@ $$
 
 For independent shocks, a tensor-product rule uses Cartesian products of the one-dimensional nodes and products of their normalized weights, which therefore also sum to one. For larger shock dimensions, add a separately validated Smolyak quadrature construction; sparse-grid interpolation indices alone do not define the necessary quadrature weights.
 
-### Proposed API
+### Phase 3 public API
+
+Finalize the model and solve its steady state before the nonlinear solve:
 
 ```python
-from equilibrium.solvers.collocation import solve_collocation, CollocationResult
-from equilibrium.approx import make_smolyak_chebyshev
+import numpy as np
+from equilibrium import CollocationSpec, solve_collocation
 
-# 1. Define and finalize model (existing workflow)
-mod = Model(label="rbc")
-# ... add rules, params, exog ...
-mod.finalize()
-mod.solve_steady()
+# model = ...  # define rules, parameters, and exogenous processes
+model.finalize()
+model.solve_steady(calibrate=False, display=False)
 
-# 2. Solve nonlinear global policy function
-result = solve_collocation(
-    mod,
-    # Approximation configuration
-    approx_type="smolyak_chebyshev",  # or pass an equilibrium.approx.Function
-    max_level=3,                       # Smolyak level
-    domain=None,                       # auto from steady state ± 2σ (from linear solution)
-
-    # Quadrature for expectations
-    n_quad=5,                          # per-dimension quadrature nodes
-
-    # Algorithm
-    algorithm="hybrid",                # "time_iteration", "newton", "hybrid"
-    tol=1e-8,
-    max_iter=1000,
-
-    # Initial guess
-    init="linear",                     # "linear" (from linearization), "steady", or array
+spec = CollocationSpec(
+    algorithm="hybrid",           # also "time_iteration" or "newton"
+    max_levels=3,
+    max_total_level=3,
+    quadrature_degree=5,
+    tolerance=1e-8,
 )
+result = solve_collocation(model, spec)
+# Equivalent: result = model.solve_nonlinear(spec)
+if not result.converged:
+    raise RuntimeError(result.failure_reason)
 
-# 3. Use result
-result.policy_functions     # dict of Function objects keyed by control var name
-result.coefficients         # raw coefficient array (n_basis × n_controls)
-result.converged            # bool
-result.euler_errors         # residuals evaluated on a test grid
-
-# Evaluate policy at arbitrary state
-u = result.evaluate(x=np.array([...]), z=np.array([...]))
-
-# Simulate
-sim = result.simulate(T=10000, seed=42)
-
-# IRFs using nonlinear policy
-irfs = result.compute_irfs(T=40, shock_name="Z_til", shock_size=1.0, n_sims=1000)
+u = result.evaluate(model.steady_components["x"], model.steady_components["z"])
+states = np.concatenate((model.steady_components["x"], model.steady_components["z"]))
+u_again = result.evaluate_states(states)
 ```
 
-### Convenience method on Model
+`domain=(lower, upper)` supplies explicit finite bounds in `[x, z]` order.
+Without explicit bounds, the solver linearizes with the resolved exogenous
+process and uses three stationary standard deviations, with a scale-aware
+minimum half-width for deterministic coordinates. A supplied Chebyshev
+`Function` instead provides its own domain; retain the default builder settings
+in `CollocationSpec` when using it. `initial_coefficients=` accepts an exact
+`(n_basis, n_controls)` matrix and overrides the initialization setting.
 
-```python
-class Model:
-    def solve_nonlinear(self, **kwargs) -> CollocationResult:
-        """Solve for global nonlinear policy functions via collocation."""
-        from ..solvers.collocation import solve_collocation
-        return solve_collocation(self, **kwargs)
-```
+The default `initialization="linear"` uses the local policy; `"steady"` uses
+constant steady-state controls. Linear initialization or automatic bounds
+requires a fresh linearization with the same persistence and innovation-impact
+matrices as nonlinear quadrature. Collocation requires JAX float64 mode.
 
----
+Tensor Gauss–Hermite quadrature integrates standardized innovations. Pass
+`process=ExogenousProcess(...)` for correlated or rectangular innovation
+impacts, and `quadrature_rule=` for an explicit standardized rule. Alternatively,
+choose `quadrature_kind="smolyak"` with `quadrature_level=`. Volatility is applied
+once by the process, never again by the quadrature builder.
 
-## Result container
+### Results and numerical failures
 
-```python
-@dataclass
-class CollocationResult:
-    """Result of a collocation-based nonlinear global solve."""
+`CollocationResult` stores one vector-valued `policy_function` and read-only
+`coefficients` of shape `(n_basis, n_controls)`. State rows follow
+`state_names`, controls follow `control_names`, and coefficients flatten in C
+order. `evaluate_states()` accepts a single state vector or state rows;
+`evaluate(x, z)` accepts matching vectors or matching row batches, including
+empty endogenous or exogenous blocks. Evaluation uses the result's explicit
+coefficients even if `policy_function.coefficients` is later reassigned.
 
-    # Policy function approximations
-    policy_functions: dict[str, Function]   # var_name -> Function
-    coefficients: np.ndarray                # (n_basis, n_controls)
+Inspect `converged`, `failure_reason`, `final_residual`, `history`,
+`time_iterations`, and `newton_iterations`. The two stage counts sum to
+`n_iterations`; hybrid history uses stage-local iteration numbers. Configuration
+errors raise exceptions. Numerical failures return the last accepted finite
+policy with `converged=False` and a descriptive reason. An initially solved
+policy returns immediately with zero iterations.
 
-    # Convergence info
-    converged: bool
-    n_iterations: int
-    final_residual: float
-    algorithm: str
+Bounds define an approximation region. Next states are never clipped:
+`max_extrapolation` measures the largest violation divided by the domain width,
+and `extrapolated_next_states` counts next-state rows outside by more than
+`1e-12`. The default allows polynomial extrapolation; `extrapolation="error"`
+rejects accepted policies that leave the domain. Dense Newton and hybrid solves
+have a default 2,000-unknown allocation guard; use time iteration, a smaller
+grid, or explicitly change `max_newton_unknowns` for larger problems.
 
-    # Grid info
-    collocation_points: np.ndarray          # (n_points, n_states)
-    domain_lb: np.ndarray
-    domain_ub: np.ndarray
-
-    # Model reference
-    model_label: str
-    var_names: list[str]                    # control variable names
-    state_names: list[str]                  # state variable names
-
-    # Methods
-    def evaluate(self, x, z) -> np.ndarray: ...
-    def simulate(self, T, seed=None) -> PathResult: ...
-    def compute_irfs(self, T, shock_name, ...) -> IrfResult: ...
-    def euler_errors(self, n_test=1000, seed=None) -> np.ndarray: ...
-    def save(self, filepath) -> Path: ...
-```
+Simulation, nonlinear/generalized IRFs, off-grid Euler-error sampling, and
+persistence methods remain future work. The detailed contracts and validation
+record are in [the Phase 3 plan](nonlinear-phase-3.md).
 
 ---
 
@@ -315,19 +297,17 @@ rule, explicit `PERS_*`/`VOL_*` model scaling, and differentiable single or
 batched JAX transitions. API decisions, sparse-level semantics, and validation
 are recorded in [`docs/nonlinear-phase-2.md`](nonlinear-phase-2.md).
 
-### Phase 3: Collocation solver core
+### Phase 3: Collocation solver core (complete)
 
-1. Create `src/equilibrium/solvers/colloc_spec.py`:
-   - `CollocationSpec` dataclass for solver configuration.
-   - Domain auto-detection from linear solution (steady state ± multiple of unconditional standard deviation).
-2. Create `src/equilibrium/solvers/collocation.py`:
-   - `solve_collocation(mod, ...)` main entry point.
-   - `_solve_time_iteration(...)` inner algorithm.
-   - `_solve_newton_stacked(...)` inner algorithm.
-   - Residual function builder that wires `Model.fcn()` calls with basis evaluation and quadrature.
-3. Add `CollocationResult` to `solvers/results.py`.
-4. Add `Model.solve_nonlinear()` convenience method.
-5. Export in `solvers/__init__.py` and `equilibrium/__init__.py`.
+The implementation provides validated configuration and domain resolution,
+immutable JAX setup data, shared point and batched economic residuals, masked
+batched time iteration, dense Newton, deterministic hybrid switching, result
+containers, evaluation methods, and public solver/model entry points.
+
+Analytic deterministic policies and a compact stochastic growth calibration
+validate the public API, residual tolerances, and local derivatives against the
+linear solution. See [the Phase 3 record](nonlinear-phase-3.md) for test totals,
+validation commands, and implementation details.
 
 ### Phase 4: Simulation and IRFs
 
@@ -356,23 +336,21 @@ The table below maps concepts from the old C++ `colloc` to the new Python/JAX im
 | `sparse_approx::Function` | `equilibrium.approx.Function` | Collocation fitting and evaluation |
 | `sparse_approx::Basis1d` | `equilibrium.approx.Basis1d` | 1D basis ABC |
 | `colloc::BaseParams` | `CollocationSpec` + `Model.params` | Grid/algo configuration split from model params |
-| `colloc::StateSpace` | Inline in solver (uses `Model.fcn()`) | JAX-compiled model equations replace manual state management |
-| `colloc::Model.pol_fcns` | `CollocationResult.policy_functions` | Per-control `Function` objects |
+| `colloc::StateSpace` | Shared model equation residual | JAX-compiled model equations replace manual state management |
+| `colloc::Model.pol_fcns` | `CollocationResult.policy_function` | One vector-valued `Function` |
 | `colloc::Model.expect_fcns` | Not needed (computed inline) | Expectations integrated directly via quadrature |
-| `colloc::solveTimeIter` | `_solve_time_iteration()` | Grid-point-by-grid-point Newton, `vmap`-able |
-| `colloc::solveNewton` | `_solve_newton_stacked()` | Full coefficient Newton |
+| `colloc::solveTimeIter` | `_time_iteration()` | Masked batched pointwise Newton |
+| `colloc::solveNewton` | `_stacked_newton()` | Full coefficient Newton |
 | `colloc::linearizeKlein` | `Model.linearize()` (existing) | Already implemented |
 | `ADFunction` (autodiff) | `FunctionBundle` (JAX autodiff) | JAX `jacfwd`/`jacrev` replaces CppAD |
 | `newtonSolve` (C++ Newton) | `equilibrium.solvers.newton.root` | Already implemented |
 
 ---
 
-## Open questions
+## Phase 3 decisions and later extensions
 
-1. **Domain specification.** The original `colloc` supports adaptive domains that rescale based on the steady state and unconditional standard deviations. Should we auto-detect bounds from the linear solution, require user specification, or support both? *(Recommendation: auto-detect with user override.)*
-
-2. **JAX traceability of basis evaluation.** The hat basis functions use `np.maximum` and conditional logic that may need adjustment for JAX tracing. Chebyshev bases (pure recurrences) are naturally JIT-friendly. Should we prioritize Chebyshev-only for the initial implementation? *(Recommendation: yes, Chebyshev first; hat bases can follow.)*
-
-3. **Expectations approximation.** The original `colloc` optionally pre-approximates expectation terms as separate `Function` objects (the `expect_fcns` in `colloc::Model`) for efficiency. This adds complexity. Should we include this in the initial implementation? *(Recommendation: defer; direct quadrature is simpler and with JAX JIT should be fast enough for models with ≤ 3-4 shocks.)*
-
-4. **Parallelism.** Time iteration is embarrassingly parallel across grid points. Beyond `jax.vmap`, should we support `jax.pmap` for multi-GPU or distributed execution? *(Recommendation: defer; `vmap` + `jit` should handle typical model sizes.)*
+Phase 3 supports automatic stationary-covariance domains with explicit overrides,
+Chebyshev-only JAX policies, direct quadrature expectations, and `vmap`/`jit`
+batching. Adaptive domains, JAX hat bases, separately approximated expectations,
+and multi-device execution remain later extensions. Simulation and accuracy
+sampling follow the Phase 4 plan above.

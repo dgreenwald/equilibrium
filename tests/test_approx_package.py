@@ -8,6 +8,12 @@ import sys
 import equilibrium.approx as approx
 
 EXPECTED_PUBLIC_API = {
+    "NodalGrid",
+    "JaxNodalData",
+    "evaluate_nodal",
+    "RegridResult",
+    "linear_regrid",
+    "validate_grid",
     "Basis1d",
     "ChebyshevBasis1d",
     "ChebyshevLobattoGrid1d",

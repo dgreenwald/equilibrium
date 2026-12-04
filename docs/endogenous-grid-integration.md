@@ -1,9 +1,13 @@
 # Endogenous grid methods in Equilibrium
 
-Review proposal, 2026-12-04. No implementation changes accompany this document.
-This assessment is based on the current Equilibrium checkout and the source and
-examples in `/home/dan/dev/eggo`. Proposed names and signatures below are design
-suggestions, not APIs that already exist.
+Implementation status (2026-12-04): stages 1–6 are implemented and verified.
+Stage 7 is excluded at the user's request. See the
+[EGM user guide](endogenous-grid.md) for the implemented APIs.
+
+Revised after reviewing the completed Phase 3 implementation, 2026-12-04.
+No implementation changes accompany this document. The original assessment
+also examined the source and examples in `/home/dan/dev/eggo`. Existing
+collocation APIs are identified below; EGM names and signatures remain proposals.
 
 ## Recommendation
 
@@ -33,28 +37,33 @@ otherwise create a second execution architecture.
 
 ## What exists in this checkout
 
-An important distinction: the full global nonlinear policy solver is **not yet
-implemented here**. The current nonlinear path solver and the planned global
-policy solver are different facilities. The latter's Phase 3 has completed
-configuration and prerequisite resolution only. This makes it possible to
-design the shared infrastructure before two solver implementations diverge.
+The global policy solver is now implemented in
+[`solvers/collocation.py`](../src/equilibrium/solvers/collocation.py), with public
+`solve_collocation()`, `Model.solve_nonlinear()`, `CollocationSpec`,
+`CollocationIteration`, and `CollocationResult`. Time iteration, stacked Newton,
+and hybrid solving all exist. EGM no longer needs to wait for a forward solver.
 
-| Component | Current implementation | Relevance to EGM |
+| Component | Existing functionality to reuse | Remaining EGM work |
 | --- | --- | --- |
-| [Model](../src/equilibrium/model/model.py) | Finalized rules, ordered variables, parameter arrays, compiled function bundles, derivatives, steady state and linearization | Reuse the forward equations and their variable ordering; add optional inverse callbacks outside the rule compiler initially |
-| [Approximation](../src/equilibrium/approx/core/function.py) | NumPy grid construction and nodal fitting; vector-valued coefficients | Reuse fixed-grid policy storage and fitting, but not as an arbitrary endogenous-point interpolator |
-| [JAX evaluation](../src/equilibrium/approx/jax_eval.py) | Stateless Chebyshev evaluation with explicit coefficients and immutable PyTree data | Reuse for future policies and common residual evaluation; hat bases are not supported by this JAX adapter |
-| [Quadrature](../src/equilibrium/solvers/quadrature.py) | Gaussian tensor/Smolyak rules, deterministic rule, matrix exogenous processes, JAX transitions | Reuse directly; no second volatility convention or Gaussian integrator |
-| [Collocation setup](../src/equilibrium/solvers/colloc_spec.py) | `CollocationSpec`, dimension/lifecycle checks, process resolution, explicit/automatic domains | Extract selected common helpers without imposing all collocation prerequisites on EGM |
-| [Phase 3 plan](nonlinear-phase-3.md) | Planned residual engine, time iteration, stacked Newton, result container and entry points | Build these common pieces once; `collocation.py`, `CollocationResult`, and `Model.solve_nonlinear()` are not present yet |
-| [Results](../src/equilibrium/solvers/results.py) | Path, deterministic, IRF, and sequence results | Reuse for eventual simulated paths; a policy surface needs its own result type |
-| [Newton](../src/equilibrium/solvers/newton.py) | General root solver with Python convergence/backtracking loops | Useful reference; not already a pure batched JAX point-solver kernel |
-| [Fitting](../src/equilibrium/solvers/fitting.py) | Calibration orchestration | Unrelated to fitting policy approximation coefficients; do not put EGM projection here |
+| `colloc_spec.py` | Ordered dimensions, process resolution, explicit/automatic domains, conditional linearization | Extract common validation while retaining collocation's solved-steady-state contract |
+| `_prepare_collocation()` | Chebyshev construction, immutable JAX arrays, basis inverse, frozen parameter copy, quadrature, steady/linear/coefficient initialization | Split preparation into reusable pieces; do not require `CollocationSpec` to prepare EGM |
+| `_build_residuals()` | Forward transition, continuation policy evaluation, integration, point/batched optimality residuals, next-state domain diagnostics | Expose expectations and arbitrary-point batches; separate finite-state checks from extrapolation policy |
+| `_build_point_solver()` | Masked, batched JAX Newton and independent backtracking | Retain for collocation; ordinary EGM replaces this operation with inversion/regridding |
+| `_time_iteration()` | JAX nodal projection, damping, fresh full residual check, history and failure preservation | Share small acceptance/projection helpers as needed; retain distinct EGM failure diagnostics |
+| `_stacked_newton()` / `_solve_stages()` | Dense Newton, allocation guard, hybrid stage orchestration | Optional refinement of a compatible smooth EGM solution already has an implementation |
+| `CollocationResult` | Defensive policy/array copies, `evaluate_states()` and `evaluate(x,z)`, names, history, residual/domain summaries | Reuse policy payload/evaluation, preserving public fields; add EGM-specific result metadata |
+| `approx` and `quadrature.py` | Stateless Chebyshev evaluation; NumPy setup; Gaussian and deterministic integration | Add irregular endogenous-grid regridding, then constrained nodal/Markov support separately |
 
-Existing tests include `test_colloc_spec.py`, `test_quadrature.py`, and the
-`test_approx_*.py` family. Preserve their contracts during extraction. The
-Phase 3 document describes future functionality, so its pseudocode must not be
-treated as an implemented reuse dependency.
+The implementation requires JAX x64. Outer algorithm loops are Python; point
+Newton and residual kernels use JAX. Projection itself already remains in JAX.
+`CollocationResult.evaluate_states()` is a host-facing NumPy API, not a callable
+for use inside EGM's JIT kernel. Use `evaluate_jax()` with explicit policy data.
+
+The new tests cover analytic policies, all three algorithms, failure paths,
+projection parity and derivatives, and a real stochastic growth model. They
+provide the regression baseline for extraction. Simulation, nonlinear IRFs,
+and public off-grid residual sampling remain outside Phase 3. The generic
+`newton.py` and calibration-oriented `fitting.py` need not be repurposed.
 
 ## The mathematical contract that must be added
 
@@ -161,7 +170,8 @@ rules and intermediates. Sampling zero derivatives is not proof of independence.
 
 ### 2. Shared nonlinear support, extracted narrowly
 
-Add an internal `solvers/_nonlinear.py` (or similarly named module) containing:
+Extract an internal `solvers/_nonlinear.py` (or similarly named module) from
+the completed solver, preserving private wrappers during migration, containing:
 
 - Ordered model metadata and parameter snapshots.
 - Common process/quadrature resolution and conditional future-state generation.
@@ -187,9 +197,10 @@ supporting lifecycle models without a steady state requires an explicit tested
 parameter-packing path, including derived parameters.
 
 Do not build a universal solver superclass. Share the policy update inputs and
-diagnostics, then keep algorithm-specific kernels small. Collocation time
-iteration and stationary EGM can share an outer iteration driver once their
-actual requirements are known; stacked Newton remains a separate driver.
+diagnostics, then keep algorithm-specific kernels small. Keep the existing Python outer drivers initially. Extract a shared driver only
+if both implementations demonstrate a useful common contract; copying the
+pointwise Newton loop into EGM or rewriting working stage orchestration is
+unnecessary. Stacked Newton remains a separate driver.
 
 ### 3. Regridding is separate from policy approximation
 
@@ -223,7 +234,7 @@ For the initial continuous-state implementation:
    the next update.
 
 Prepare the operator once with NumPy and reuse the same stateless JAX
-projection planned for collocation. `Function.fit()` remains the NumPy
+projection already used by `_time_iteration()` and initialization. `Function.fit()` remains the NumPy
 convenience API and parity reference. This avoids a host round trip for each
 fit without moving grid construction or basis inversion into JAX. Benchmark
 small CPU workloads before claiming a performance benefit. See the
@@ -277,8 +288,8 @@ transition-matrix path is correct.
 
 Implement `egm_step` as a pure array calculation through expectations,
 inversion, and regridding, returning target values plus diagnostics. The shared
-JAX projection maps target values to coefficients. Parameters and next-policy coefficients are
-explicit; no mutation of model rules, `Function.coefficients` inside tracing,
+JAX projection maps target values to coefficients. Parameters and next-policy
+coefficients are explicit; no mutation of model rules, `Function.coefficients` inside tracing,
 or model state inside JIT.
 
 Stationary solution repeats this operation with optional damping of fixed-node
@@ -307,7 +318,7 @@ result = solve_egm(
     approximation=target_approximation,
     initial_coefficients=initial_coefficients,
     process=process,
-    quadrature=quadrature,
+    quadrature_rule=quadrature_rule,
 )
 ```
 
@@ -316,20 +327,32 @@ zeros are generally invalid inputs to inverse marginal utility. Reject
 conflicting configuration and explicit inputs using the same approach as
 collocation setup.
 
-Plan a shared `NonlinearPolicyResult` with policy evaluation, variable names,
-domain/process metadata, convergence status, iteration history, and residual
-diagnostics. Store representation-specific policy data separately from
-solver-specific diagnostics. A Chebyshev result exposes coefficients; a nodal
-result exposes values, rather than calling those values coefficients.
-`CollocationResult` and `EGMResult` can wrap this common payload if useful.
-Do not subclass `PathResult` for policy surfaces.
+Preserve the existing `CollocationResult` public constructor and attributes.
+Extract a small internal Chebyshev policy payload/evaluation helper for use by
+both it and `EGMResult`, rather than replacing it with a new public base class.
+Keep defensive copies and the existing single/batch shape contracts. EGM
+history needs inversion validity, grid coverage, and undamped policy defect;
+it should not fabricate `time_iterations`, `newton_iterations`, or Newton
+failure codes. Introduce a broader policy protocol when the nodal constrained
+representation is actually added. Do not subclass `PathResult`.
 
-Later, the planned `Model.solve_nonlinear()` can dispatch on a solver family
-(`method="collocation"` or `"egm"`), leaving collocation's existing planned
-`algorithm` choices as time iteration/Newton/hybrid. Simulation and nonlinear
-IRFs should consume the common policy evaluator once implemented. An EGM
-solution can initialize collocation by evaluating it on collocation nodes;
-do not assume coefficient compatibility across representations.
+The existing result stores the solver spec but not the resolved process,
+quadrature, or parameter snapshot. Preserve those snapshots in a shared
+solution context before adding reproducible post-solve Euler diagnostics;
+otherwise custom process inputs or later model changes can alter the check.
+Callable model structure must also be fixed or changes explicitly rejected.
+
+Keep `Model.solve_nonlinear(spec=None, **kwargs)` working unchanged for current
+callers. Start with public `solve_egm()` and optionally `Model.solve_egm()`.
+A later keyword-only solver-family dispatch can be added compatibly; do not
+add EGM to `CollocationSpec.algorithm` or reinterpret existing positional specs.
+
+EGM-to-Newton refinement can already call `solve_collocation()` with
+`algorithm="newton"`, the same `approximation`, `process`, `quadrature_rule`,
+and `initial_coefficients`. If representation or grid differs, evaluate EGM on
+the collocation nodes and project first. Preserve the Newton size guard and
+compare errors before accepting refinement. Constrained solutions need an
+appropriate residual system before Newton refinement can be offered.
 
 ## Boundaries and failure handling
 
@@ -366,9 +389,117 @@ plug-and-play estimation gradients in the first release.
 
 ## Implementation sequence and acceptance criteria
 
+### Recommended changes to the completed solver
+
+The following are review recommendations, not changes made in this pass.
+
+**Correctness: reject nonfinite next states independently of extrapolation.**
+In `collocation.py`, `_strict_violation()` returns immediately when
+`extrapolation="allow"`. `_build_residuals().diagnostics()` can then return a
+NaN maximum, while `solve_collocation()` still reports convergence if the
+optimality residual is finite. This is reproducible with a transition returning
+NaNs, an expectation integrand returning zeros, and `optimality = u - 1`:
+the public solve returned `converged=True`, residual approximately `1.8e-15`,
+and `max_extrapolation=nan`. The residual need not depend on every invalid
+intermediate, particularly with empty or inactive expectation blocks.
+
+Allowing extrapolation should permit finite states outside the approximation
+box, not invalid states. Add a separate validity mask for next states (and
+continuation values/integrands where applicable), check it before accepting an
+initial or updated policy in every algorithm, and retain the last valid policy
+on failure. Add regression coverage for both extrapolation settings and the
+already-converged initial-policy path. Keep nonfinite-state counts distinct
+from out-of-domain counts. EGM needs the same checks on its future grid and
+recovered current grid, so this belongs in shared diagnostics.
+
+**First extraction: split `_prepare_collocation()` by responsibility.**
+Extract immutable approximation preparation (data, points, projection),
+quadrature selection/validation, and policy initialization. Pass explicit
+resolved dimensions, bounds, and parameters rather than an entire
+`CollocationSpec` to common numerical helpers. Keep the prerequisite resolver,
+Newton allocation guard, algorithm dispatch, and public input conflict checks
+in the collocation wrapper. Preserve x64 validation. A one-line projection
+does not require a public abstraction; sharing the prepared operator is enough.
+
+**Second extraction: make the forward residual engine independent of the
+solve grid.** `_Residuals.point(u,state,coefficients)` already accepts arbitrary
+current states. Its `batched()` and `diagnostics()` bind `data.points`, and the
+expectation reduction is nested inside `point()`. Extract an expectation
+function plus batched residual/diagnostic functions taking explicit validation
+points and, when needed, supplied controls. Let existing collocation wrappers
+bind the collocation nodes. Keep approximation data, coefficients, parameters,
+and process arrays explicit; close over only model callables and dimensions.
+This provides off-grid EGM checks without rebuilding a solver setup or
+re-linearizing the model. EGM moments still require their own integrand because
+the original forward integrand can depend on the unknown current policy.
+
+**Reuse result evaluation through composition.** `CollocationResult` is now a
+public API with algorithm-specific fields and a NumPy-facing evaluator. Share
+its immutable Chebyshev policy representation and validation with `EGMResult`,
+not its entire constructor. Expose an intentional array-only policy data
+boundary rather than requiring users to reach into `_approximation_data`.
+Persist resolved process, rule, and parameter snapshots for reproducible
+diagnostics; the current spec alone cannot reconstruct custom inputs.
+
+**Keep convergence semantics explicit.** The current time-iteration code
+checks both damped coefficient change and a freshly recomputed full residual;
+this already prevents small damping alone from producing success. It is not
+necessary to replace that safeguard to add EGM. EGM should additionally report
+its undamped nodal fixed-point defect because regridding and constraints have
+their own approximation error. Share acceptance helpers only where their
+definitions coincide, and do not impose coefficient-based convergence on a
+future nodal representation.
+
+**Optional performance improvement, separate from the EGM prerequisite.**
+`_build_point_solver()` evaluates every backtracking trial through
+`max_backtracks + 1`, even after all active nodes have accepted a step. A
+bounded loop with a conditional skip when no unresolved valid nodes remain
+could avoid unnecessary residual/quadrature work. Preserve the documented
+bounded-loop choice and independent masks; benchmark before changing it. This
+affects the forward reference solver, not the EGM inversion kernel.
+
+### First EGM benchmark: reuse the stochastic growth fixture
+
+Promote the existing `stochastic_growth` fixture in `test_collocation.py` to a
+shared fixture when EGM tests are added. It uses full depreciation, log utility,
+state `log_K`, and investment control `I`, with exact policy
+`I = alpha * beta * Z * K**alpha`. It exercises the real rule compiler and a
+current-consumption term inside the original expectation integrand.
+
+For a future grid in `log_K_next`, use these adapter identities:
+
+```text
+K_next = exp(log_K_next)
+c_next = Z_next * K_next**alpha - I_next
+M = beta * E[alpha * Z_next * K_next**(alpha - 1) / c_next | z]
+c_star = 1 / M
+I_star = K_next
+log_K_star = log((c_star + I_star) / Z) / alpha
+```
+
+Here `Z = Z_bar + Z_til`; use the fixture's exogenous convention rather than
+exponentiating its shock. Verify positive consumption/productivity and finite
+moments before inversion. The adapter returns `log_K_star`, not capital in
+levels, and the original transition must recover `log_K_next`.
+
+Compare EGM to the analytical policy and production collocation on a common
+off-grid validation set. Vary future-grid density separately from target
+polynomial degree to distinguish regridding error from projection error.
+Choose and document future-grid coverage explicitly: it must cover the target
+current domain after inversion, while evaluating continuation policies may
+require deliberate extrapolation. Do not hide a coverage failure with endpoint
+clamping. Repeat with zero volatility for a deterministic benchmark.
+
+The fixture's original `E` divides by current marginal utility, whereas EGM's
+`M` does not. This makes it a concrete test of the moment-versus-model-expectation
+distinction. It is a stronger first integration benchmark than duplicating an
+Eggo smoke test or using only a synthetic callable model.
+
+### Stages
+
 | Stage | Concrete changes after approval | Acceptance gate |
 | --- | --- | --- |
-| 1. Shared foundation | Extract narrow metadata/process helpers from `colloc_spec.py`; implement the planned common original-model residual evaluator; preserve collocation prerequisites | Existing collocation-spec/quadrature/approximation tests unchanged and passing; direct expectation/residual tests with correct variable and shock ordering |
+| 1. Shared foundation | Extract existing setup/residual/policy helpers; add arbitrary-point diagnostics and unconditional finite-state validation; preserve public collocation behavior | Existing 113 collocation/spec/residual tests pass; new nonfinite-transition and off-grid checks pass; result snapshots reproduce diagnostics |
 | 2. Adapter and regridding | Add `egm_spec.py`, typed callback contracts, `approx/regrid.py`; one scalar endogenous coordinate and explicit future/target grids | Exact affine interpolation; vector controls; deterministic shapes/dtypes; invalid grid and uncovered-target failures; JIT/eager agreement |
 | 3. Stationary smooth EGM | Add `egm.py`, iteration driver and shared JAX projection, Chebyshev policy result, positive tensor quadrature examples | Inverse transition/optimality identities; deterministic and stochastic policy convergence; independent forward time-iteration comparison; off-grid error decreases with refinement |
 | 4. Constraints and nodal policy | Add explicit boundary/constraint callbacks, piecewise-linear policy storage/evaluation, complementarity diagnostics | Binding and interior regions verified independently; no infeasible consumption; no endpoint clamping disguised as a solution |
@@ -378,14 +509,13 @@ plug-and-play estimation gradients in the first release.
 
 Stages 1–3 are the smallest useful integration. Stage 4 is necessary before
 advertising a robust borrowing-constrained household solver; Stage 5 is
-necessary for a clean port of Eggo's discrete stochastic example. Full stacked
-Newton, simulation, IRFs, and estimation integration need not block Stage 3.
+necessary for a clean port of Eggo's discrete stochastic example. Stacked
+Newton is already available. Simulation, IRFs, and estimation integration need
+not block Stage 3.
 
-Coordinate this work with the unfinished Phase 3 plan: replace its proposed
-collocation-only residual/setup/result ownership with shared boundaries when
-those pieces are implemented. Do not finish a duplicate collocation framework
-just to refactor it immediately afterward. Documentation updates to that plan
-would be part of the approved implementation, not this review deliverable.
+Phase 3 is complete. Treat its behavior and public APIs as the baseline, and
+make the shared extraction a small, separately reviewable change before adding
+EGM. There is no need to reopen the entire solver plan or redesign all results.
 
 ### Validation details
 
@@ -405,9 +535,10 @@ Separate three accuracy checks:
    feasibility, and verify refinement improves accuracy.
 
 Compare with an independent forward solve using the same timing, process,
-constraints, and validation points. If the production collocation engine is
-still absent, a small test reference solver is sufficient; do not claim a
-comparison against an API that is only planned. Eggo's tests are useful smoke
+constraints, and validation points. Use the completed production time-iteration
+solver for smooth interior comparisons, and analytic identities as a second
+check independent of the shared residual code. The current equality-only
+collocation solver is not a constrained-household reference. Eggo's tests are useful smoke
 fixtures, but several check only positive finite output or iteration execution,
 not equilibrium accuracy or convergence. They are not correctness oracles.
 
@@ -420,8 +551,15 @@ without measurement.
 
 Run all new tests, then affected existing suites and the full suite for the
 shared refactor. Apply repository Ruff/Black checks to changed files, and MyPy
-where available. No runtime tests were needed for this documentation-only
-assessment; the implementation gates above remain future work.
+where available. Review validation results are recorded below; EGM
+implementation gates remain future work.
+
+Review validation: `PYTHONPATH=src python -m pytest tests/test_collocation.py
+tests/test_collocation_residual.py tests/test_colloc_spec.py -q` passed all
+113 tests. The focused nonfinite-transition reproduction above was run
+separately. JAX emitted persistent-cache write warnings because the configured
+cache directory was read-only in this review environment; execution completed.
+The full suite was not rerun for this documentation-only change.
 
 ## Decision requested for the implementation phase
 
@@ -435,3 +573,144 @@ automatic symbolic inversion outside the initial commitment.
 This gives Equilibrium an additional policy-update method while retaining its
 existing model semantics and numerical infrastructure. The substantive new
 work is the inverse contract, endogenous-grid regridding, and their validation.
+
+## Implementation checkpoints (2026-12-04)
+
+Stage 1 is implemented: `_nonlinear.py` supplies immutable approximation,
+quadrature, initialization, and arbitrary-point forward residual helpers.
+Collocation retains its public configuration and solved-steady-state contract.
+Finite next states, continuation policies, and integrands are now required
+under both extrapolation settings; invalid updates preserve the previous
+accepted policy. Nonfinite-state counts are separate from finite domain exits.
+`CollocationResult.policy_data` exposes array-only evaluation data, and
+`residuals_at()` uses the retained parameter/process/quadrature/callable snapshot.
+
+Validation: all 113 prior collocation/spec/residual tests plus 16 shared-helper
+regressions passed (129 total). The full suite passed (1502 tests; it collected
+13 of the new regressions before the final three were added, which passed in
+the focused run). Ruff and Black checks passed for changed files; focused MyPy
+passed for `_nonlinear.py` and `_policy.py`. No performance claim is made.
+
+Stage 2 is implemented: `EGMAdapter` records ordered coordinates and typed
+moment/joint-inverse callbacks, `EGMPoint` carries explicit inversion validity,
+and independent `EGMSpec` validates EGM settings. `linear_regrid()` retains
+vector control axes, rejects folded/duplicate/nonfinite grids through runtime
+masks, and reports coverage. Uncovered targets yield NaNs by default; deliberate
+linear extrapolation is separate and never clamps to endpoints. NumPy
+`validate_grid()` handles fixed future-grid setup.
+
+Validation: 19 adapter/configuration/regridding tests passed, including affine
+exactness, multiple controls/moments, JIT/eager parity, gradients away from
+knots, invalid grids and explicit boundary behavior. Changed-file Ruff and
+Black checks passed.
+
+Stage 3 is implemented in `solvers/egm.py`. The stationary smooth solver takes
+an explicit future grid and tensor Chebyshev target, validates adapter ordering,
+uses solved-model parameters and a deliberate initializer, and checks the
+original transition/optimality identities at endogenous points. Each update
+reports validity, coverage, continuation extrapolation, inverse error, an
+undamped nodal defect, and a fresh forward residual. Failed updates preserve
+the last accepted policy. `EGMResult` composes the shared defensive policy
+payload and frozen residual context. Metadata validation is shared without
+requiring `CollocationSpec` for EGM.
+
+The growth fixture is now shared through `tests/conftest.py`. Deterministic and
+Gaussian growth tests compare with the analytical investment policy and the
+production forward time-iteration solve. Independent changes to future-grid
+density and target degree reduce off-grid errors. Additional tests cover
+multiple controls/moments, zero exogenous dimensions, JIT/eager agreement,
+invalid moments/grids, coverage, failed identities, parameter snapshots, and
+iteration exhaustion with small damping. Thirty EGM/adapter/regrid tests and
+129 collocation/shared tests passed. The full suite passed (1534 tests, before
+the final eager/runtime-moment regression, which passed in the focused run).
+Changed-file Ruff/Black and focused MyPy passed. No speedup is claimed.
+
+Stage 4 is implemented. `NodalGrid` stores a fixed tensor grid and uses
+stateless multilinear JAX evaluation with explicit nodal values. Constrained
+EGM requires this representation and an `EGMConstraint`: a boundary callback
+returns all controls plus validity/binding information, and a diagnostics
+callback maps original model residuals into oriented nonnegative
+slack/multiplier pairs, remaining equalities, and a feasibility mask. Callback
+authors must normalize these quantities appropriately. The solve checks the
+undamped policy defect and complementarity error; binding points are not
+required to satisfy interior Euler equalities. Unhandled boundaries fail.
+
+The deterministic borrowing-constrained log-utility fixture verifies binding
+and interior regions separately, positive consumption, the Euler inequality
+sign, complementary slackness, and agreement with an independent forward
+scalar-bracketing solve. Nodal tests cover vector controls, multidimensional
+evaluation, linear extrapolation without endpoint clamping, JIT and derivatives
+away from knots. The full suite passed (1538 tests), including all stage 4
+regressions. Changed-file Ruff/Black and focused MyPy passed.
+
+The user requested stopping after stage 6; stage 7 is excluded from this run.
+
+Stage 5 is implemented. `MarkovProcess` validates finite unique state rows,
+exact name ordering, and nonnegative row-stochastic probabilities. Conditional
+integration uses `P[i,j]` directly; categorical `NodalGrid` evaluation interpolates
+only the endogenous coordinate and rejects unknown category values through
+invalid outputs. Rouwenhorst discretization returns AR(1) coordinate values
+and documents the innovation-standard-deviation convention.
+
+`Model.finalize(process=...)` now preserves explicit Gaussian or Markov
+process metadata, including in model copies. Markov finalization does not
+construct a fake linearization; requesting one is rejected. Collocation's
+solved-steady-state/Gaussian contract is retained. Supporting this clean model
+path also required the finalized-model parameter packing planned for stage 6:
+explicit policies can use packed base parameters without a solved steady
+state; derived parameters remain compiled intermediates and cannot be
+independently overridden.
+
+Seven new tests cover nonsymmetric matrix orientation, exact categorical
+lookup, invalid probabilities/order, Rouwenhorst moments, and a compiled
+stochastic consumption-saving model using Eggo's rho=.9, sigma=.2, five states,
+beta=.95, R=1.04, gamma=2 calibration. The audit found Eggo's fixture used log
+income directly as levels; this port explicitly uses exp(log_income) and the
+timing a'=R(a+y-c). It verifies convergence, positive consumption, feasibility,
+binding/interior complementarity, and frozen parameter diagnostics rather
+than relying on Eggo's smoke-test assertions. The full suite passed (1545
+tests); changed-file Ruff/Black and focused MyPy passed.
+
+
+Stage 6 is implemented. `solve_egm_backward()` holds each continuation policy
+fixed during a single verified backward update and preserves the terminal
+policy. Period base-parameter snapshots are packed before induction; derived
+parameters remain compiled rules. Results retain chronological period indices,
+per-period continuation/parameter contexts, and an explicit failure period.
+The original expectation signature is unchanged: any required next-period
+parameter values must be represented explicitly in the current parameter
+vector. The process and target representation remain fixed over the horizon.
+
+Public exports include the EGM adapter/configuration/result types, stationary
+and backward solvers, constraints, Markov processes, and array-only policy
+access. `Model.solve_egm()` and `Model.solve_egm_backward()` are convenience
+entry points; `Model.solve_nonlinear()` keeps its existing semantics. Explicit
+initial/terminal policies and finalized parameters work without a steady
+state. Compiled functions and ordered metadata are copied for reproducible
+post-solve diagnostics, including after source-model structure changes.
+The approximation package's exact export contract and provenance note now
+include the six original nodal/regridding extensions.
+
+Validation: the full suite passed all 1550 tests. After the final type-only
+narrowing fixes, all 177 affected tests and a final 64-test public API/model
+check passed. Ruff and Black passed for all 27 scoped Python files. Focused
+MyPy passed for eight EGM/shared modules. Package-wide MyPy remains non-green:
+the saved baseline reports 141 errors in 34 files, versus 139 in 34 files after
+implementation, with no additional diagnostic messages. This existing typing
+debt is outside the EGM plan. All five user-guide Python examples executed
+successfully.
+
+A synchronized CPU characterization of the stochastic growth benchmark used
+500 future nodes, 15 target nodes, three exogenous slices and five quadrature
+nodes. With persistent compilation caching disabled, total solve time was
+1.275 s for six iterations. Main update tracing/compilation took 0.318 s;
+median warmed update execution was 0.645 ms. The compiler reported 1,100,584
+bytes of temporary update buffers; the largest explicit future-state array
+was 120,000 bytes (these are not process peak-RSS measurements). The driver
+performed 46,355 logical scalar-point policy evaluations, excluding post-solve
+reporting. Final node residual was 7.81e-6 and maximum analytical off-grid
+policy error was 1.04e-6. These are one local CPU measurement, not a claim of
+speedup over another method.
+
+This run ends after stage 6 as requested. Stage 7 and additional simulation,
+IRF, and estimation work are not implemented.

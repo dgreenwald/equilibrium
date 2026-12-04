@@ -1,0 +1,114 @@
+{
+  "checkpoint": "001-shared-foundation",
+  "validation": "129 affected tests passed; full suite 1502 passed; changed-file Ruff/Black passed; focused MyPy passed",
+  "files": [
+    {
+      "path": "src/equilibrium/solvers/collocation.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "69f27febc9e47e0879b2ad4b553993f05d84655d0bdef90f5dbb85d4a228e752"
+    },
+    {
+      "path": "src/equilibrium/solvers/colloc_spec.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "67ea20815e3c707b7f838838dde808fae674f26dbf981b5e8fcfd8e2a694907b"
+    },
+    {
+      "path": "src/equilibrium/solvers/results.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "2bd03748fea5d340286320e61196bfb6ba7752828e5ba42f990438712f1cddb6"
+    },
+    {
+      "path": "src/equilibrium/solvers/_nonlinear.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "f224e3a50769c452e308f305b9318298ac75ec022af95d8cc2465ccab988618a"
+    },
+    {
+      "path": "src/equilibrium/solvers/_policy.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "1e98ebbe0a693a394c5eb689cb70e12a2dbd490b83f95f8b69db1f6be6088e02"
+    },
+    {
+      "path": "src/equilibrium/solvers/egm_spec.py",
+      "absent": true
+    },
+    {
+      "path": "src/equilibrium/solvers/egm.py",
+      "absent": true
+    },
+    {
+      "path": "src/equilibrium/approx/regrid.py",
+      "absent": true
+    },
+    {
+      "path": "src/equilibrium/solvers/__init__.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "6c8d1b1ede59a02734194459af7ea42712427790941184036228ce1b7fa98fa8"
+    },
+    {
+      "path": "src/equilibrium/__init__.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "7986f96ca6938b62ba27ba6ab21bab2df06941757123f11b50f327a9caaa1997"
+    },
+    {
+      "path": "src/equilibrium/model/model.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "2f6f682688f0ba1a92268f8ce5ddc667fec547379290ef8cdd3282a4e34c14a8"
+    },
+    {
+      "path": "tests/test_collocation.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "31eb25810606a1e6945f52265aa4117183f09db658f158e8a411da04234afd87"
+    },
+    {
+      "path": "tests/test_collocation_residual.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "ac15408e1b5a7cda3ba0a4f9e7eb2f4a47e0deca64367f9696bd3cc255f65bce"
+    },
+    {
+      "path": "tests/test_colloc_spec.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "7ddfa79c48ea2a1c258f2cf5575f9ab596dce615e5911c2fe00e12df87ffe87f"
+    },
+    {
+      "path": "tests/test_nonlinear.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "94feef41fe3398221e2c7bf4929d8416b3ba2f9c126a734d408f91cbb1c2b3c9"
+    },
+    {
+      "path": "tests/test_egm_spec.py",
+      "absent": true
+    },
+    {
+      "path": "tests/test_egm.py",
+      "absent": true
+    },
+    {
+      "path": "tests/test_approx_regrid.py",
+      "absent": true
+    },
+    {
+      "path": "tests/conftest.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "eb2a5351714b81364339a5e1b65f6f96b4ea3f26c67626a77a2e8700360477a3"
+    },
+    {
+      "path": "docs/endogenous-grid-integration.md",
+      "absent": false,
+      "mode": 420,
+      "sha256": "478d2ab5a86b7a8020e8b8441ce75066b75a941014e85538bbeb542e81289d8b"
+    }
+  ]
+}

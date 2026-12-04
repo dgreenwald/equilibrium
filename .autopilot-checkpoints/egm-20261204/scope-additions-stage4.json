@@ -1,0 +1,12 @@
+{
+  "files": [
+    {
+      "path": "src/equilibrium/approx/nodal.py",
+      "absent": true
+    },
+    {
+      "path": "tests/test_egm_constraints.py",
+      "absent": true
+    }
+  ]
+}

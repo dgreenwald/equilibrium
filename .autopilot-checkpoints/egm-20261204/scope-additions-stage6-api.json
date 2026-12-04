@@ -1,0 +1,18 @@
+{
+  "files": [
+    {
+      "path": "tests/test_approx_package.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "1400105a687bebde363ff055c9b5f32e58253d266efa9e4d2031766e42c3d369",
+      "snapshot": "scope-originals-stage6-api/tests/test_approx_package.py"
+    },
+    {
+      "path": "src/equilibrium/approx/UPSTREAM.md",
+      "absent": false,
+      "mode": 420,
+      "sha256": "3c8820ca4275341c6e9ee64f14663dbcc08f92ec966b93d63d96ced73611ba4a",
+      "snapshot": "scope-originals-stage6-api/src/equilibrium/approx/UPSTREAM.md"
+    }
+  ]
+}

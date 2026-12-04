@@ -25,6 +25,7 @@ from .jax_eval import (
     make_jax_data,
 )
 from .levels import Levels, SmolyakInteriorLevels, SmolyakLevels, TensorProductLevels
+from .nodal import JaxNodalData, NodalGrid, evaluate_nodal
 from .presets import (
     VALID_FUNCAPPROX_NAMES,
     create_approximation,
@@ -38,8 +39,15 @@ from .presets import (
     make_tensor_modified_hat,
     make_tensor_uniform_hat,
 )
+from .regrid import RegridResult, linear_regrid, validate_grid
 
 __all__ = [
+    "NodalGrid",
+    "JaxNodalData",
+    "evaluate_nodal",
+    "RegridResult",
+    "linear_regrid",
+    "validate_grid",
     # Grids
     "Grid1d",
     "ChebyshevLobattoGrid1d",

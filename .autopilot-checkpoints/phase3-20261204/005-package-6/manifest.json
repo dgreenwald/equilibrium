@@ -1,0 +1,73 @@
+{
+  "checkpoint": "005-package-6",
+  "status": "verified",
+  "validation": "Complete: 113 collocation tests; 462 nonlinear dependency tests; 1489 full-suite tests; repository Ruff and Black (162 files); targeted MyPy; diff whitespace check all passed. Validation logs retained in run/validation.",
+  "files": [
+    {
+      "path": "src/equilibrium/__init__.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "7986f96ca6938b62ba27ba6ab21bab2df06941757123f11b50f327a9caaa1997"
+    },
+    {
+      "path": "src/equilibrium/model/model.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "2f6f682688f0ba1a92268f8ce5ddc667fec547379290ef8cdd3282a4e34c14a8"
+    },
+    {
+      "path": "src/equilibrium/solvers/__init__.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "6c8d1b1ede59a02734194459af7ea42712427790941184036228ce1b7fa98fa8"
+    },
+    {
+      "path": "src/equilibrium/solvers/colloc_spec.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "67ea20815e3c707b7f838838dde808fae674f26dbf981b5e8fcfd8e2a694907b"
+    },
+    {
+      "path": "src/equilibrium/solvers/collocation.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "cac94573c3a6680e89198684e87e72f6673a55036fa210362efc5812ebbd35d5"
+    },
+    {
+      "path": "src/equilibrium/solvers/results.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "e15421851069937671ec31ed83c00b9e36c02fb9e2af068c9efba47a8fdf87c9"
+    },
+    {
+      "path": "tests/test_colloc_spec.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "7ddfa79c48ea2a1c258f2cf5575f9ab596dce615e5911c2fe00e12df87ffe87f"
+    },
+    {
+      "path": "tests/test_collocation_residual.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "ac15408e1b5a7cda3ba0a4f9e7eb2f4a47e0deca64367f9696bd3cc255f65bce"
+    },
+    {
+      "path": "tests/test_collocation.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "31eb25810606a1e6945f52265aa4117183f09db658f158e8a411da04234afd87"
+    },
+    {
+      "path": "docs/nonlinear-solutions.md",
+      "absent": false,
+      "mode": 420,
+      "sha256": "38c7d1fd62bdf8c8bb2c35632afce567c339eeb470f8e36123ce11b15bfcc039"
+    },
+    {
+      "path": "docs/nonlinear-phase-3.md",
+      "absent": false,
+      "mode": 420,
+      "sha256": "04e79f13f403096e12ae20b4953a276f401546e004ff2b641b7d458690fbd66b"
+    }
+  ]
+}

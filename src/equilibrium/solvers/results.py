@@ -13,14 +13,18 @@ import logging
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Union
+from typing import TYPE_CHECKING, Any, Literal, Mapping, Optional, Union
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from ..io import load_results, resolve_output_path, save_results
 
 if TYPE_CHECKING:
     import pandas as pd
+
+    from ..approx import Function, JaxApproximationData
+    from .colloc_spec import CollocationSpec
 
 logger = logging.getLogger(__name__)
 
@@ -1200,3 +1204,123 @@ class SequenceResult:
         """
         spliced = self.splice(T_max=T_max)
         return spliced.to_df()
+
+
+@dataclass(frozen=True)
+class CollocationIteration:
+    """One attempted outer step of a collocation algorithm."""
+
+    stage: Literal["time_iteration", "newton"]
+    iteration: int
+    residual_norm: float
+    coefficient_change: float | None
+    step_size: float | None
+    failed_nodes: int = 0
+
+
+@dataclass
+class CollocationResult:
+    """A global control policy, its solve history, and domain diagnostics.
+
+    State rows follow endogenous-state order then exogenous-state order.
+    Evaluation uses the defensive coefficient copy, independently of the mutable
+    compatibility ``policy_function.coefficients`` attribute.
+    """
+
+    policy_function: Function
+    coefficients: np.ndarray
+    spec: CollocationSpec
+    converged: bool
+    failure_reason: str | None
+    n_iterations: int
+    time_iterations: int
+    newton_iterations: int
+    final_residual: float
+    final_coefficient_change: float | None
+    history: tuple[CollocationIteration, ...]
+    collocation_points: np.ndarray
+    domain_lb: np.ndarray
+    domain_ub: np.ndarray
+    max_extrapolation: float
+    extrapolated_next_states: int
+    model_label: str
+    control_names: tuple[str, ...]
+    state_names: tuple[str, ...]
+    _n_x: int = field(repr=False)
+    _approximation_data: JaxApproximationData = field(init=False, repr=False)
+    solution_context: Any = field(default=None, repr=False)
+    nonfinite_next_states: int = 0
+
+    def __post_init__(self) -> None:
+        from ..approx import Function, JaxApproximationData
+        from ._policy import prepare_policy
+        from .colloc_spec import _immutable_float_array
+
+        self.control_names = tuple(self.control_names)
+        self.state_names = tuple(self.state_names)
+        self.history = tuple(self.history)
+        for name in ("coefficients", "collocation_points", "domain_lb", "domain_ub"):
+            setattr(self, name, _immutable_float_array(getattr(self, name), name))
+        n_states, n_controls = len(self.state_names), len(self.control_names)
+        if not 0 <= self._n_x <= n_states:
+            raise ValueError("invalid endogenous-state dimension")
+        if self.domain_lb.shape != (n_states,) or self.domain_ub.shape != (n_states,):
+            raise ValueError("result domain must match state_names")
+        if not np.all(self.domain_lb < self.domain_ub):
+            raise ValueError(
+                "result domain lower bounds must be less than upper bounds"
+            )
+        policy_function, self.coefficients, payload = prepare_policy(
+            self.policy_function,
+            self.coefficients,
+            n_states,
+            n_controls,
+            self.domain_lb,
+            self.domain_ub,
+        )
+        assert isinstance(policy_function, Function)
+        assert isinstance(payload.approximation, JaxApproximationData)
+        self.policy_function = policy_function
+        n_basis = self.coefficients.shape[0]
+        if self.collocation_points.shape != (n_basis, n_states):
+            raise ValueError(
+                "result collocation points must have shape (n_basis, n_states)"
+            )
+        self.policy_function.coefficients = self.coefficients.copy()
+        self._approximation_data = payload.approximation
+
+    def evaluate_states(self, states: ArrayLike) -> np.ndarray:
+        """Evaluate one state vector or a batch of state rows."""
+        from ._policy import evaluate_policy
+
+        return evaluate_policy(self.policy_data, states, len(self.state_names))
+
+    @property
+    def policy_data(self):
+        """Array-only policy snapshot suitable for stateless JAX evaluation."""
+        import jax.numpy as jnp
+
+        from ._policy import PolicyData
+
+        return PolicyData(self._approximation_data, jnp.array(self.coefficients))
+
+    def residuals_at(self, states: ArrayLike) -> np.ndarray:
+        """Original-model residuals using frozen solve parameters and dynamics."""
+        from ._policy import evaluate_policy
+
+        if self.solution_context is None:
+            raise RuntimeError("result has no solution context")
+        states = np.atleast_2d(np.asarray(states, dtype=np.float64))
+        evaluate_policy(self.policy_data, states, len(self.state_names))
+        return np.asarray(self.solution_context.at_points(self.coefficients, states))
+
+    def evaluate(self, x: ArrayLike, z: ArrayLike) -> np.ndarray:
+        """Evaluate matching single or batched endogenous and exogenous blocks."""
+        x, z = np.asarray(x, dtype=np.float64), np.asarray(z, dtype=np.float64)
+        if x.ndim not in (1, 2) or z.ndim != x.ndim:
+            raise ValueError("x and z must both be vectors or matching row batches")
+        if x.shape[-1] != self._n_x or z.shape[-1] != len(self.state_names) - self._n_x:
+            raise ValueError("x and z must match their state block dimensions")
+        if x.ndim == 2 and x.shape[0] != z.shape[0]:
+            raise ValueError("x and z batches must have matching row counts")
+        return self.evaluate_states(np.concatenate((x, z), axis=-1))

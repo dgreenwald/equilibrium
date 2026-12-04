@@ -36,6 +36,7 @@ from .plot.plot import (  # noqa: E402
     plot_paths,
 )
 from .run_item import RunItem  # noqa: E402
+from .solvers._policy import PolicyData, evaluate_policy_jax  # noqa: E402
 from .solvers.calibration import (  # noqa: E402
     CalibrationResult,
     FunctionalTarget,
@@ -48,10 +49,25 @@ from .solvers.calibration import (  # noqa: E402
     calibrate,
     calibrate_custom,
 )
+from .solvers.colloc_spec import CollocationSpec  # noqa: E402
+from .solvers.collocation import solve_collocation  # noqa: E402
 from .solvers.det_spec import DetSpec  # noqa: E402
+from .solvers.egm import EGMIteration, EGMResult, solve_egm  # noqa: E402
+from .solvers.egm_lifecycle import EGMLifecycleResult, solve_egm_backward  # noqa: E402
+from .solvers.egm_spec import (  # noqa: E402
+    Complementarity,
+    EGMAdapter,
+    EGMBoundaryPoint,
+    EGMConstraint,
+    EGMPoint,
+    EGMSpec,
+)
 from .solvers.fitting import FitSpec, fit_label, run_fit  # noqa: E402
 from .solvers.linear_spec import LinearSpec  # noqa: E402
+from .solvers.markov import MarkovProcess, rouwenhorst  # noqa: E402
 from .solvers.results import (  # noqa: E402
+    CollocationIteration,
+    CollocationResult,
     DeterministicResult,
     IrfResult,
     PathResult,
@@ -86,6 +102,25 @@ except PackageNotFoundError:  # running from a Git checkout w/out install
     __version__ = "0.0.0"
 
 __all__: list[str] = [
+    "EGMAdapter",
+    "EGMPoint",
+    "EGMSpec",
+    "EGMConstraint",
+    "EGMBoundaryPoint",
+    "Complementarity",
+    "EGMIteration",
+    "EGMResult",
+    "EGMLifecycleResult",
+    "solve_egm",
+    "solve_egm_backward",
+    "MarkovProcess",
+    "rouwenhorst",
+    "PolicyData",
+    "evaluate_policy_jax",
+    "CollocationSpec",
+    "CollocationIteration",
+    "CollocationResult",
+    "solve_collocation",
     "__version__",
     "Model",
     "LinearModel",

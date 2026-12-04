@@ -1,0 +1,34 @@
+{
+  "run": "egm-20261204",
+  "status": "complete",
+  "approved_stages": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "excluded_stages": {
+    "7": "User requested stopping after stage 6"
+  },
+  "baseline": "000-baseline",
+  "last_verified_checkpoint": "006-lifecycle-public",
+  "completed_checkpoints": [
+    "000-baseline",
+    "001-shared-foundation",
+    "002-adapter-regrid",
+    "003-stationary-egm",
+    "004-constraints-nodal",
+    "005-markov-process",
+    "006-lifecycle-public"
+  ],
+  "validation": "Complete through stage 6; stage 7 excluded by user. Full suite 1550 passed; final affected 177 and API 64 passed; 27 files Ruff/Black passed; focused MyPy 8 passed; package-wide MyPy baseline 141/current 139 errors, no new diagnostics; all 5 documentation examples passed; synchronized CPU benchmark recorded in plan",
+  "scope_addition_records": [
+    "scope-additions-stage4.json",
+    "scope-additions-stage5.json",
+    "scope-additions-stage6-api.json",
+    "scope-additions-stage6-exports.json",
+    "scope-additions-stage6.json"
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "checkpoint": "000-baseline",
+  "status": "baseline",
+  "validation": "Clean working tree; package 1 already completed in approved plan",
+  "files": [
+    {
+      "path": "src/equilibrium/__init__.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "c9a651d1503eea96f92ac8518080a1e8d8b8e3e135129ce22c5382c0f01ad37d"
+    },
+    {
+      "path": "src/equilibrium/model/model.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "d3fa18fe6c1bc8612d6a0c255ce6ef80055f2ee9ef9f34c0ce9a03f51861286b"
+    },
+    {
+      "path": "src/equilibrium/solvers/__init__.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "875ec8010bb4abd0c1f01e29022f9704cff8f8050a084e4110a53d610aa9498e"
+    },
+    {
+      "path": "src/equilibrium/solvers/colloc_spec.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "ae0fc1f331f13a7f6791d43163baf02fdbc8ea583d47e718fda8079bd7be982b"
+    },
+    {
+      "path": "src/equilibrium/solvers/collocation.py",
+      "absent": true
+    },
+    {
+      "path": "src/equilibrium/solvers/results.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "1843648e7bec34d65ed10cae4b6678a9a8b488e153ed3126af6dd740ea99a2cd"
+    },
+    {
+      "path": "tests/test_colloc_spec.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "7ddfa79c48ea2a1c258f2cf5575f9ab596dce615e5911c2fe00e12df87ffe87f"
+    },
+    {
+      "path": "tests/test_collocation_residual.py",
+      "absent": true
+    },
+    {
+      "path": "tests/test_collocation.py",
+      "absent": true
+    },
+    {
+      "path": "docs/nonlinear-solutions.md",
+      "absent": false,
+      "mode": 420,
+      "sha256": "54ade2e3727dcbd1d21d3aec31a8c1a85d25c5356014789b6472d0c807dc9d5a"
+    },
+    {
+      "path": "docs/nonlinear-phase-3.md",
+      "absent": false,
+      "mode": 420,
+      "sha256": "253c63a921e645a881d113d3bdbc79ff39cce5e46a856fe967e6a00caf55bcb7"
+    }
+  ]
+}

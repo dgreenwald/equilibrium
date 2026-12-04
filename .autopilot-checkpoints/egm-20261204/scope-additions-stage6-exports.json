@@ -1,0 +1,11 @@
+{
+  "files": [
+    {
+      "path": "src/equilibrium/approx/__init__.py",
+      "absent": false,
+      "mode": 420,
+      "sha256": "17cb23a1f4e0ca7a8a91cd577e2455be2b7012b2d9decf7a700f31e915a9ac85",
+      "snapshot": "scope-originals-stage6/src/equilibrium/approx/__init__.py"
+    }
+  ]
+}
