@@ -204,9 +204,15 @@ paths:
 - basis-index construction;
 - collocation basis matrix construction;
 - basis inversion;
-- fitting coefficients from nodal values;
+- fitting coefficients through the standalone `Function.fit()` API;
 - input validation and preset dispatch;
 - optional analytical gradient helpers used by the standalone NumPy API.
+
+This records the Phase 1 implementation boundary. Phase 3 extends solver hot
+paths to apply a NumPy-prepared, immutable interpolation operator in JAX for
+repeated nodal updates. It does not move grid construction or basis inversion
+into JAX, or change `Function.fit()`. See the
+[Phase 3 contract](nonlinear-phase-3.md#setup-and-repeated-nodal-projection).
 
 ### JAX evaluation path
 

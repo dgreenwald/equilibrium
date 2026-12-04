@@ -92,6 +92,12 @@ The completed Phase 1 port follows a **split setup/evaluation** pattern:
 - **Compatibility evaluation** (`Basis1d.evaluate()`, `Scheme.evaluate_bases()`, and `Function.evaluate()`) remains NumPy-based.
 - **Solver evaluation** uses the stateless `make_jax_data()`, `evaluate_bases_jax()`, and `evaluate_jax()` API. Coefficients are explicit traced arguments, while immutable scheme data is carried by a JAX PyTree.
 
+For Phase 3, repeated nodal projection will also run in JAX: prepare the fixed
+interpolation operator with NumPy, convert it once, and apply it to updated
+policy values without a host round trip. `Function.fit()` remains NumPy-based.
+This planned solver operation does not change Phase 1's public API; see the
+[setup and projection contract](nonlinear-phase-3.md#setup-and-repeated-nodal-projection).
+
 The JAX path currently supports Chebyshev schemes. Hat bases remain available through the NumPy API and are rejected clearly by the JAX adapter. See [the Phase 1 implementation plan](nonlinear-phase-1.md) and [function approximation guide](function-approximation.md).
 
 ---

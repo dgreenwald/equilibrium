@@ -209,14 +209,50 @@ rebuild an approximation are ignored only when they retain their defaults;
 contradictory custom-function and builder settings should be rejected rather
 than silently discarded.
 
-The basis inverse is converted once to a JAX array. Refitting nodal values in
-time iteration is then the matrix product:
+### Setup and repeated nodal projection
+
+Grid construction, basis-matrix construction, and interpolation-operator
+preparation remain NumPy-based. `Function.fit()` remains the NumPy convenience
+API. Solver iterations apply the precomputed, immutable operator using JAX,
+with policy values and coefficients passed explicitly.
+
+For a fixed grid, the basis matrix `B` is fixed and fitting solves
+`B @ C = U_nodes`. Reuse the existing scheme's precomputed basis inverse,
+converting it once to a JAX array. Repeated nodal projection is then:
 
 $$
 C_{new}=B^{-1}U_{nodes},
 $$
 
-so no NumPy/device round trip is required inside the iteration loop.
+No NumPy/device round trip is required for this operation inside the iteration
+loop. Do not call `Function.fit()` or mutate its stored coefficients inside
+traced code. This is a narrow stateless operation, not a second grid builder
+or a runtime-selectable backend for the whole approximation package. EGM can
+later reuse the same operation after regridding onto the fixed target nodes.
+
+Keeping each fit in NumPy would maximize direct API reuse and can be adequate
+for small CPU problems. Applying the operator in JAX avoids host/device
+transfers and synchronization on accelerators, permits composition with a
+compiled iteration, and preserves differentiation through the projection.
+The tradeoffs are JAX dispatch/compilation overhead, storage of the operator
+on the device, and the need to test dtype and numerical parity. Benchmark
+warmed execution separately from compilation; do not assume a speedup for
+small CPU workloads. This choice alone does not make the complete solver
+compiled or differentiable.
+
+The inverse-versus-factorization choice is independent of the NumPy/JAX
+boundary. A reusable factorization followed by solves is generally preferable
+numerically to explicitly forming an inverse. Initially retain the existing
+basis-inverse convention to avoid combining the execution change with a
+linear-algebra redesign. Neither backend resolves an ill-conditioned basis
+matrix. Any future factorization-based operator must preserve the same
+explicit-input contract and be validated separately.
+
+Test the JAX projection against `Function.fit()` for single- and multi-control
+values on tensor and Smolyak grids, with identical node ordering and dtype.
+Check eager/JIT agreement, reconstruction `B @ C`, and differentiation with
+respect to nodal values. Construct the operator once per fixed approximation;
+rebuild it if the grid, basis, or ordering changes.
 
 ### Quadrature construction
 
@@ -725,6 +761,8 @@ residual in point, batched, eager, and JITted forms.
 1. Implement the masked batched pointwise Newton kernel with autodiff
    Jacobians and independent line searches.
 2. Implement nodal refitting through the JAX basis inverse and outer damping.
+   Validate projection against `Function.fit()` under the setup/projection
+   contract above; keep construction and inversion outside the hot path.
 3. Add the two-part convergence check, finite checks, failed-node reporting,
    strict extrapolation behavior, and iteration history.
 4. Test single- and multi-control systems, convergence from steady and linear

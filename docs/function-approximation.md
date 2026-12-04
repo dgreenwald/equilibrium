@@ -40,9 +40,19 @@ value = approx.evaluate(np.array([0.25, 2.0]))
 ```
 
 `Function.fit()` and the grid/index construction routines intentionally use
-NumPy. They run once during setup and may store fitted coefficients on the
-mutable `Function` wrapper. Hat basis families are supported through this
+NumPy. Grid construction prepares the fixed interpolation operator, and
+`Function.fit()` may be called with new nodal values, storing coefficients on
+the mutable `Function` wrapper. Hat basis families are supported through this
 NumPy API.
+
+The nonlinear solver plan additionally permits repeated application of that
+fixed operator in JAX: prepare it with NumPy, convert it once, then compute
+`coefficients = projection @ nodal_values` with explicit arrays. This avoids a
+NumPy round trip in each solver iteration while retaining NumPy setup and the
+existing `Function.fit()` API. It is planned solver functionality, not a new
+public approximation API already implemented here. See the
+[setup and projection contract](nonlinear-phase-3.md#setup-and-repeated-nodal-projection)
+for tradeoffs and validation requirements.
 
 Available preset families include:
 
@@ -169,7 +179,9 @@ volatility. A model without exogenous innovations uses
 - Points outside the declared domain are evaluated by polynomial
   extrapolation. Callers—particularly nonlinear solvers—must detect or control
   out-of-domain states explicitly.
-- Grid construction, basis inversion, and fitting are not JIT-compiled.
+- Grid construction, basis inversion, and `Function.fit()` are not
+  JIT-compiled. The planned solver projection applies a precomputed operator
+  in JAX without rebuilding or inverting the basis matrix.
 - The first JIT call includes compilation cost. JAX is intended for repeated or
   batched evaluations and differentiation, not isolated single-point calls.
 

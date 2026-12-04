@@ -28,7 +28,7 @@ Contributors help maintain the high-performance JAX pipeline in Equilibrium; the
 - Mirror module names in `tests/test_<module>.py`; seed stochastic routines so JAX tracing stays deterministic.
 - Add regression fixtures under `tests/data/` (create if needed) and document provenance in a README beside the data.
 - Cover new solver paths with both shape and dtype assertions to catch JAX tracing regressions early.
-- Keep approximation setup and fitting NumPy-based; solver hot paths should use `make_jax_data()` and pass coefficients explicitly to `evaluate_jax()`.
+- Keep grid construction, basis-matrix construction, and interpolation-operator preparation NumPy-based. `Function.fit()` remains the NumPy convenience API; solver iterations may apply a precomputed, immutable interpolation operator using JAX, with policy values and coefficients passed explicitly. Solver evaluation should use `make_jax_data()` and pass coefficients explicitly to `evaluate_jax()`.
 - Always run any new tests you add.
 
 ## Commit & Pull Request Guidelines
